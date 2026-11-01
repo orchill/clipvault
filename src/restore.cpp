@@ -97,28 +97,26 @@ void AppendDibFromBitmap(Gdiplus::Bitmap* bmp, bool withAlpha, std::vector<u8>& 
   bmp->UnlockBits(&bd);
 }
 
-bool RestoreImage(const Item& it, ClipboardWriter& w) {
+// Image payloads, built WITHOUT touching the clipboard so a missing or
+// corrupt blob can fail before EmptyClipboard ever runs.
+struct ImagePayloads {
+  std::vector<u8> png;  // original encoded bytes (empty for JPEG blobs)
+  std::vector<u8> dibV5;
+  std::vector<u8> dib;
+};
+
+bool BuildImagePayloads(const Item& it, ImagePayloads& out) {
   wstring path = BlobDir() + L"\\" + Utf8ToUtf16(it.imgFile);
-  std::vector<u8> bytes;
-  if (!ReadAllBytes(path, bytes) || bytes.empty()) return false;
-
-  UINT pngFmt = RegisterClipboardFormatW(L"PNG");
-  if (!it.imgJpeg) w.Set(pngFmt, bytes.data(), bytes.size());  // opportunistic
-
-  Gdiplus::Bitmap bmp(path.c_str());
-
-  std::vector<u8> dibV5, dib;
-  if (bmp.GetLastStatus() == Gdiplus::Ok) {
-    AppendDibFromBitmap(&bmp, true, dibV5);
-    AppendDibFromBitmap(&bmp, false, dib);
+  if (!it.imgJpeg) {
+    if (!ReadAllBytes(path, out.png) || out.png.empty()) return false;
   }
-  // success = a required format actually landed on the clipboard; generated
-  // buffers alone (or a failed SetClipboardData) must not report success,
-  // or the caller would fire an auto-paste of stale clipboard content
-  bool wrote = false;
-  if (!dibV5.empty()) wrote = w.Set(CF_DIBV5, dibV5.data(), dibV5.size());
-  if (!dib.empty()) wrote = w.Set(CF_DIB, dib.data(), dib.size()) || wrote;
-  return wrote;
+  Gdiplus::Bitmap bmp(path.c_str());
+  if (bmp.GetLastStatus() != Gdiplus::Ok) return false;  // corrupt / undecodable
+  UINT w = bmp.GetWidth(), h = bmp.GetHeight();
+  if (!w || !h) return false;
+  AppendDibFromBitmap(&bmp, true, out.dibV5);
+  AppendDibFromBitmap(&bmp, false, out.dib);
+  return !out.dibV5.empty() || !out.dib.empty();
 }
 
 bool RestoreFiles(const Item& it, ClipboardWriter& w) {
@@ -159,12 +157,34 @@ wstring LoadFullText(const Item& it) {
 }  // namespace
 
 bool RestoreItemToClipboard(const Item& it) {
+  if (it.type == ItemType::Image) {
+    // Build and validate the whole image payload BEFORE opening the
+    // clipboard: a missing or corrupt blob must fail without clearing the
+    // user's current clipboard content (regression-tested in test_core).
+    if (it.imgFile.empty() || !FileExistsW(BlobDir() + L"\\" + Utf8ToUtf16(it.imgFile)))
+      return false;
+    ImagePayloads pay;
+    if (!BuildImagePayloads(it, pay)) return false;
+
+    ClipboardWriter w(nullptr);  // attach to current task's clipboard chain
+    if (!w.ok()) return false;
+    if (!pay.png.empty()) {
+      UINT pngFmt = RegisterClipboardFormatW(L"PNG");
+      w.Set(pngFmt, pay.png.data(), pay.png.size());  // opportunistic
+    }
+    // success = a required format actually landed on the clipboard; the PNG
+    // alone (or a failed SetClipboardData) must not report success, or the
+    // caller would fire an auto-paste of stale clipboard content
+    bool wrote = false;
+    if (!pay.dibV5.empty()) wrote = w.Set(CF_DIBV5, pay.dibV5.data(), pay.dibV5.size());
+    if (!pay.dib.empty()) wrote = w.Set(CF_DIB, pay.dib.data(), pay.dib.size()) || wrote;
+    return wrote;
+  }
+
   ClipboardWriter w(nullptr);  // attach to current task's clipboard chain
   if (!w.ok()) return false;
 
   switch (it.type) {
-    case ItemType::Image:
-      return RestoreImage(it, w) || w.SetText(it.text);
     case ItemType::Rtf: {
       bool any = false;
       if (!it.blobFile.empty()) {

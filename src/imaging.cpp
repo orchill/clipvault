@@ -7,6 +7,7 @@
 #include <deque>
 #include <mutex>
 #include <thread>
+#include <atomic>
 
 namespace cv {
 
@@ -181,10 +182,33 @@ void ImagingStop() {
   if (g_worker.joinable()) g_worker.join();
 }
 
+// Counts capture jobs dropped by the bounded queue (diagnostic only).
+std::atomic<int> g_skippedCaptures{0};
+
+int ImagingSkippedCaptures() { return g_skippedCaptures.load(std::memory_order_relaxed); }
+
 void ImagingPost(std::shared_ptr<ImageJob> job) {
   {
     std::lock_guard<std::mutex> lk(g_mx);
-    if (g_queue.size() > 4) g_queue.pop_front();  // rapid-fire copies: keep the freshest
+    if (g_queue.size() > 4) {
+      // Bounded queue. Prefer dropping a regenerable thumbnail job (it is
+      // re-queued the next time the popup opens); only when the queue holds
+      // nothing regenerable, drop the oldest capture. A dropped capture is
+      // counted and reported via OutputDebugString so overload is
+      // diagnosable — the most recent capture always survives and the queue
+      // never grows unbounded.
+      size_t drop = g_queue.size();
+      for (size_t k = 0; k < g_queue.size(); k++) {
+        if (g_queue[k]->thumbOnly) { drop = k; break; }
+      }
+      if (drop < g_queue.size()) {
+        g_queue.erase(g_queue.begin() + drop);
+      } else {
+        g_queue.pop_front();
+        g_skippedCaptures.fetch_add(1, std::memory_order_relaxed);
+        OutputDebugStringW(L"ClipVault: image queue full - oldest capture skipped\n");
+      }
+    }
     g_queue.push_back(std::move(job));
   }
   g_cv.notify_one();

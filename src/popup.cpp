@@ -28,7 +28,7 @@ struct PopupState {
   int hoverBtn = 0;  // 0 none, 1 pin, 2 delete
   int chip = 0;    // 0 All, 1 Text, 2 Images, 3 Pinned
   wstring search, searchLower;
-  RECT rcSearch{}, rcChips{}, rcList{}, rcFooter{}, rcGear{};
+  RECT rcHeader{}, rcSearch{}, rcChips{}, rcList{}, rcFooter{}, rcGear{}, rcClose{};
   int rowH = 0;
   bool dragScroll = false;
   int dragY0 = 0, dragScroll0 = 0;
@@ -118,22 +118,25 @@ void Layout(HWND hwnd) {
   GetClientRect(hwnd, &rc);
   int w = rc.right, h = rc.bottom;
 
-  s.rowH = Settings::I().compactRows ? u.S(44) : u.S(58);
-  s.rcSearch = {u.pad, u.pad, w - u.pad, u.pad + u.searchH};
-  int y = u.pad + u.searchH + u.S(8);
+  s.rowH = u.rowH;
+  s.rcHeader = {0, 0, w, u.headerH};
+  s.rcClose = {w - u.pad - u.S(24), (u.headerH - u.S(24)) / 2, w - u.pad,
+               (u.headerH + u.S(24)) / 2};
+  s.rcGear = {s.rcClose.left - u.S(26), s.rcClose.top, s.rcClose.left - u.S(2),
+              s.rcClose.bottom};
+  s.rcSearch = {u.pad, u.headerH + u.S(6), w - u.pad, u.headerH + u.S(6) + u.searchH};
+  int y = s.rcSearch.bottom + u.S(8);
   s.rcChips = {u.pad, y, w - u.pad, y + u.chipsH};
   y += u.chipsH + u.S(8);
   s.rcFooter = {0, h - u.footerH, w, h};
   s.rcList = {0, y, w, h - u.footerH};
-  s.rcGear = {w - u.pad - u.S(26), s.rcFooter.top + (u.footerH - u.S(26)) / 2,
-              w - u.pad, s.rcFooter.top + (u.footerH + u.S(26)) / 2};
   s.visibleRows = s.rowH ? (s.rcList.bottom - s.rcList.top) / s.rowH : 1;
 
-  // search edit sits inside the search card, right of the magnifier glyph
+  // search edit sits inside the search panel, right of the magnifier glyph
   int glyphW = u.S(30);
   int editH = u.searchH - u.S(10);
   MoveWindow(a.hwndEdit, s.rcSearch.left + glyphW, s.rcSearch.top + u.S(5),
-             s.rcSearch.right - s.rcSearch.left - glyphW - u.S(10), editH, TRUE);
+             s.rcSearch.right - s.rcSearch.left - glyphW - u.S(34), editH, TRUE);
 }
 
 void EnsureVisible(PopupState& s) {
@@ -162,7 +165,7 @@ int PopupDesiredHeight() {
   App& a = A();
   PopupState& s = *S();
   UiCtx& u = a.ui;
-  int top = u.pad + u.searchH + u.S(8) + u.chipsH + u.S(8);
+  int top = u.headerH + u.S(6) + u.searchH + u.S(8) + u.chipsH + u.S(8);
   int rows = (int)s.view.size();
   int maxList = u.height - top - u.footerH;
   int listH = rows ? rows * s.rowH + u.S(4) : u.S(110);
@@ -204,45 +207,46 @@ void DrawRow(HDC dc, Gdiplus::Graphics& g, PopupState& s, int idx, const RECT& r
 
   bool selected = idx == s.sel;
   bool hovered = idx == s.hover;
+  RECT card = {rcRow.left + u.S(6), rcRow.top + u.S(1), rcRow.right - u.S(6),
+               rcRow.bottom - u.S(1)};
   if (selected || hovered) {
-    RECT card = {rcRow.left + u.S(6), rcRow.top + u.S(1), rcRow.right - u.S(6),
-                 rcRow.bottom - u.S(1)};
+    // Blocky Phosphor: rectangular card, 1px accent border on selection
     auto path = RoundPath(card.left, card.top, card.right - card.left,
-                          card.bottom - card.top, u.S(8));
+                          card.bottom - card.top, u.rad);
     Gdiplus::SolidBrush b(Gcol(selected ? t.sel : t.hover));
     g.FillPath(&b, path.get());
     if (selected) {
-      Gdiplus::Pen p(Gcol(t.stroke), 1.0f);
+      Gdiplus::Pen p(Gcol(t.accent), 1.0f);
       g.DrawPath(&p, path.get());
+      // solid left accent bar — the blocky selection indicator
+      Gdiplus::SolidBrush bar(Gcol(t.accent));
+      g.FillRectangle(&bar, card.left, card.top, u.S(3), card.bottom - card.top);
     }
   }
 
-  // icon / thumbnail box
+  // icon / thumbnail box: square, 1px border
   int box = u.S(34);
-  int bx = rcRow.left + u.S(12);
+  int bx = card.left + u.S(6);
   int by = rcRow.top + ((rcRow.bottom - rcRow.top) - box) / 2;
   if (it->type == ItemType::Image && it->thumb) {
-    auto clip = RoundPath(bx, by, box, box, u.S(6));
+    auto clip = RoundPath(bx, by, box, box, u.rad);
     Gdiplus::Region rgn(clip.get());
     g.SetClip(&rgn);
     g.DrawImage((Gdiplus::Bitmap*)it->thumb, bx, by, box, box);
     g.ResetClip();
-    auto stroke = RoundPath(bx, by, box, box, u.S(6));
     Gdiplus::Pen pen(Gcol(t.sep));
-    g.DrawPath(&pen, stroke.get());
+    g.DrawRectangle(&pen, bx, by, box, box);
   } else {
     DrawGlyph(dc, bx, by, box, box, TypeGlyph(*it), t.textDim, u.hIcon);
   }
 
-  // text block
+  // text block: interface font for content, monospace for technical metadata
   int tx = bx + box + u.S(10);
-  int tw = rcRow.right - tx - u.S(74);  // room for pin/delete buttons
+  int tw = card.right - tx - u.S(74);  // room for pin/delete buttons
   COLORREF lineColor = t.text;
-  COLORREF metaColor = t.textDim;
-  if (selected) lineColor = t.text;
 
-  RECT rcLine1 = {tx, rcRow.top + u.S(6), tx + tw, rcRow.top + u.S(6) + u.S(18)};
-  RECT rcLine2 = {tx, rcRow.bottom - u.S(6) - u.S(15), tx + tw, rcRow.bottom - u.S(6)};
+  RECT rcLine1 = {tx, rcRow.top + u.S(5), tx + tw, rcRow.top + u.S(5) + u.S(18)};
+  RECT rcLine2 = {tx, rcRow.bottom - u.S(6) - u.S(14), tx + tw, rcRow.bottom - u.S(6)};
 
   HFONT old = (HFONT)SelectObject(dc, u.hUi);
   SetBkMode(dc, TRANSPARENT);
@@ -252,25 +256,27 @@ void DrawRow(HDC dc, Gdiplus::Graphics& g, PopupState& s, int idx, const RECT& r
   DrawTextW(dc, p1.c_str(), (int)p1.size(), &rcLine1,
             DT_LEFT | DT_END_ELLIPSIS | DT_SINGLELINE | DT_NOPREFIX);
 
-  SelectObject(dc, u.hUiSmall);
-  SetTextColor(dc, metaColor);
+  SelectObject(dc, u.hMono);
+  // focused (selected/hovered) rows use the stronger secondary color so the
+  // meta line keeps >=4.5:1 contrast on the darker hover/selection fill
+  SetTextColor(dc, (selected || hovered) ? t.textDim : t.textMuted);
   wstring p2 = MetaText(*it);
   DrawTextW(dc, p2.c_str(), (int)p2.size(), &rcLine2,
             DT_LEFT | DT_END_ELLIPSIS | DT_SINGLELINE | DT_NOPREFIX);
   SelectObject(dc, old);
 
-  // right-side buttons: pin (accent when pinned), delete (hover only)
-  int btn = u.S(26);
-  int delX = rcRow.right - u.S(10) - btn;
+  // right-side buttons: pin (accent when pinned), delete (hover only, error color)
+  int btn = u.S(24);
+  int delX = card.right - u.S(8) - btn;
   int pinX = delX - btn - u.S(2);
   int btnY = rcRow.top + ((rcRow.bottom - rcRow.top) - btn) / 2;
   bool showButtons = hovered && idx == s.hover;
   if (it->pinned || showButtons) {
     DrawGlyph(dc, pinX, btnY, btn, btn, it->pinned ? (wchar_t)GLYPH_PIN : (wchar_t)GLYPH_UNPIN,
-              it->pinned ? t.accent : t.textDim, u.hIcon);
+              it->pinned ? t.accent : t.textMuted, u.hIcon);
   }
   if (showButtons) {
-    COLORREF delColor = s.hoverBtn == 2 ? RGB(0xE8, 0x6C, 0x6C) : t.textDim;
+    COLORREF delColor = s.hoverBtn == 2 ? t.error : t.textMuted;
     DrawGlyph(dc, delX, btnY, btn, btn, (wchar_t)GLYPH_DELETE, delColor, u.hIcon);
   }
 }
@@ -290,67 +296,111 @@ void Paint(HWND hwnd) {
   HBITMAP bmp = CreateCompatibleBitmap(wdc, w, h);
   HGDIOBJ oldBmp = SelectObject(dc, bmp);
 
-  // background + rounded window border
-  HBRUSH bg = CreateSolidBrush(t.bg);
-  FillRect(dc, &rc, bg);
-  DeleteObject(bg);
+  // cached background brush (recreated only when the theme changes)
+  static HBRUSH bgBrush = nullptr;
+  static COLORREF bgFrom = 0;
+  if (!bgBrush || bgFrom != t.bg) {
+    if (bgBrush) DeleteObject(bgBrush);
+    bgBrush = CreateSolidBrush(t.bg);
+    bgFrom = t.bg;
+  }
+  FillRect(dc, &rc, bgBrush);
   SetBkMode(dc, TRANSPARENT);
-  {
-    Gdiplus::Graphics g(dc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    auto border = RoundPath(0, 0, w - 1, h - 1, u.S(10));
-    Gdiplus::Pen pen(Gcol(t.sep));
-    g.DrawPath(&pen, border.get());
 
-    // search card
-    FillRound(g, s.rcSearch.left, s.rcSearch.top, s.rcSearch.right - s.rcSearch.left,
-              s.rcSearch.bottom - s.rcSearch.top, u.S(8), t.surface);
-    // search glyph
+  Gdiplus::Graphics g(dc);
+  g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+
+  // outer 1px window border (blocky frame)
+  Gdiplus::Pen framePen(Gcol(t.sep), 1.0f);
+  g.DrawRectangle(&framePen, 0, 0, w - 1, h - 1);
+
+  // header strip: name in mono, monitoring status, gear, close
+  {
+    Gdiplus::SolidBrush headBrush(Gcol(t.surface));
+    g.FillRectangle(&headBrush, 0, 0, w, s.rcHeader.bottom - 1);
+    g.DrawLine(&framePen, 0, s.rcHeader.bottom - 1, w, s.rcHeader.bottom - 1);
+
+    HFONT old = (HFONT)SelectObject(dc, u.hMono);
+    SetTextColor(dc, t.accent);
+    RECT rcName = {u.pad, 0, u.pad + u.S(120), s.rcHeader.bottom};
+    DrawTextW(dc, L"CLIPVAULT", -1, &rcName,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    // monitoring status: mono label, never color-only (glyph + text)
+    SelectObject(dc, u.hMono);
+    const wchar_t* status = Settings::I().pauseMonitoring ? L"[PAUSED]" : L"[LIVE]";
+    SetTextColor(dc, Settings::I().pauseMonitoring ? t.error : t.textMuted);
+    RECT rcStatus = {u.pad + u.S(78), 0, u.pad + u.S(200), s.rcHeader.bottom};
+    DrawTextW(dc, status, -1, &rcStatus, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(dc, old);
+    DrawGlyph(dc, s.rcGear.left, s.rcGear.top, s.rcGear.right - s.rcGear.left,
+              s.rcGear.bottom - s.rcGear.top, (wchar_t)GLYPH_GEAR, t.textDim, u.hIcon);
+    DrawGlyph(dc, s.rcClose.left, s.rcClose.top, s.rcClose.right - s.rcClose.left,
+              s.rcClose.bottom - s.rcClose.top, (wchar_t)0xE8BB /*ChromeClose*/, t.textDim,
+              u.hIcon);
+  }
+
+  // search panel: rectangular, 1px border, clear button when active
+  {
+    auto searchPath = RoundPath(s.rcSearch.left, s.rcSearch.top,
+                                s.rcSearch.right - s.rcSearch.left,
+                                s.rcSearch.bottom - s.rcSearch.top, u.rad);
+    Gdiplus::SolidBrush searchBrush(Gcol(t.surface));
+    g.FillPath(&searchBrush, searchPath.get());
+    Gdiplus::Pen searchPen(Gcol(t.sep), 1.0f);
+    g.DrawPath(&searchPen, searchPath.get());
     DrawGlyph(dc, s.rcSearch.left, s.rcSearch.top, u.S(30),
               s.rcSearch.bottom - s.rcSearch.top, (wchar_t)GLYPH_SEARCH, t.placeholder, u.hIcon);
+    if (!s.search.empty()) {
+      // clear-search button (top right of the search panel)
+      int bx = s.rcSearch.right - u.S(26);
+      int by = s.rcSearch.top + (s.rcSearch.bottom - s.rcSearch.top - u.S(18)) / 2;
+      DrawGlyph(dc, bx, by, u.S(18), u.S(18), (wchar_t)0xE8BB, t.textDim, u.hIcon);
+    }
+  }
 
-    // chips
-    struct ChipDef {
-      const wchar_t* label;
-    };
-    ChipDef chips[4] = {{L"All"}, {L"Text"}, {L"Images"}, {L"Pinned"}};
+  // filter chips: rectangular, active = green fill
+  {
+    const wchar_t* labels[4] = {L"All", L"Text", L"Images", L"Pinned"};
     int cx = s.rcChips.left;
     for (int k = 0; k < 4; k++) {
       HFONT old = (HFONT)SelectObject(dc, u.hUi);
       SIZE sz;
-      GetTextExtentPoint32W(dc, chips[k].label, (int)wcslen(chips[k].label), &sz);
+      GetTextExtentPoint32W(dc, labels[k], (int)wcslen(labels[k]), &sz);
       SelectObject(dc, old);
       int cw = sz.cx + u.S(22);
-      int chh = s.rcChips.bottom - s.rcChips.top - u.S(2);
-      int cy = s.rcChips.top + u.S(1);
+      int chh = s.rcChips.bottom - s.rcChips.top;
+      int cy = s.rcChips.top;
       bool active = k == s.chip;
-      FillRound(g, cx, cy, cw, chh, chh / 2, active ? t.chipActive : t.chipIdle);
+      auto chipPath = RoundPath(cx, cy, cw, chh, u.rad);
+      Gdiplus::SolidBrush chipBrush(Gcol(active ? t.accent2 : t.chipIdle));
+      g.FillPath(&chipBrush, chipPath.get());
+      Gdiplus::Pen chipPen(Gcol(active ? t.accent2 : t.sep), 1.0f);
+      g.DrawPath(&chipPen, chipPath.get());
       HFONT of = (HFONT)SelectObject(dc, active ? u.hUiBold : u.hUi);
       SetBkMode(dc, TRANSPARENT);
-      SetTextColor(dc, active ? t.text : t.textDim);
+      SetTextColor(dc, active ? t.chipText : t.textDim);
       RECT rcTxt = {cx, cy, cx + cw, cy + chh};
-      DrawTextW(dc, chips[k].label, -1, &rcTxt, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+      DrawTextW(dc, labels[k], -1, &rcTxt, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
       SelectObject(dc, of);
       cx += cw + u.S(6);
     }
   }
 
-  // rows
+  // rows (virtual: only the visible window is drawn)
   if (s.view.empty()) {
-    // empty state
+    // compact empty states
     const wchar_t* title;
     const wchar_t* sub = L"";
     if (!s.searchLower.empty()) {
       title = L"No matches";
-      sub = L"Try a different search.";
+      sub = L"0 results - try a different query";
     } else if (a.history.TotalCount() == 0) {
       title = L"No clipboard history yet";
-      sub = L"Copy anything, then press Ctrl+Shift+V.";
+      sub = L"copy anything, then press ctrl+shift+v";
     } else {
       title = L"Nothing here";
-      sub = L"No entries match this filter.";
+      sub = L"0 entries match this filter";
     }
-    SetBkMode(dc, TRANSPARENT);
     DrawGlyph(dc, 0, s.rcList.top + (s.rcList.bottom - s.rcList.top) / 2 - u.S(52), w, u.S(40),
               (wchar_t)GLYPH_HISTORY, t.sep, u.hIcon);
     HFONT old = (HFONT)SelectObject(dc, u.hUiBold);
@@ -358,28 +408,31 @@ void Paint(HWND hwnd) {
     RECT rc1 = {0, s.rcList.top + (s.rcList.bottom - s.rcList.top) / 2 - u.S(6), w,
                 s.rcList.top + (s.rcList.bottom - s.rcList.top) / 2 + u.S(14)};
     DrawTextW(dc, title, -1, &rc1, DT_CENTER | DT_SINGLELINE);
-    SelectObject(dc, u.hUiSmall);
+    SelectObject(dc, u.hMono);
+    SetTextColor(dc, t.textMuted);
     RECT rc2 = {0, rc1.bottom + u.S(2), w, rc1.bottom + u.S(22)};
     DrawTextW(dc, sub, -1, &rc2, DT_CENTER | DT_SINGLELINE);
     SelectObject(dc, old);
   } else {
     int first = s.scroll;
-    int last = s.scroll + s.visibleRows + 1;
+    int last = s.scroll + s.visibleRows + 1;  // +1: partial row peeks at the boundary
     if (last > (int)s.view.size()) last = (int)s.view.size();
+    // clip to the list area: a partial row must not paint over the footer
+    // (this overlap garbled the footer text in the original build)
+    SaveDC(dc);
+    IntersectClipRect(dc, s.rcList.left, s.rcList.top, s.rcList.right, s.rcList.bottom);
     for (int idx = first; idx < last; idx++) {
       RECT rcRow = {s.rcList.left, s.rcList.top + (idx - first) * s.rowH, s.rcList.right,
                     s.rcList.top + (idx - first + 1) * s.rowH};
       // separator between pinned and unpinned sections
       if (idx > 0 && s.view[idx]->pinned != s.view[idx - 1]->pinned) {
-        Gdiplus::Graphics g(dc);
         Gdiplus::Pen pen(Gcol(t.sep));
         g.DrawLine(&pen, (Gdiplus::REAL)(rcRow.left + u.S(14)), (Gdiplus::REAL)rcRow.top,
                    (Gdiplus::REAL)(rcRow.right - u.S(14)), (Gdiplus::REAL)rcRow.top);
       }
-      Gdiplus::Graphics g(dc);
-      g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
       DrawRow(dc, g, s, idx, rcRow);
     }
+    RestoreDC(dc, -1);
 
     // overlay scrollbar
     s.totalRowsPx = (int)s.view.size() * s.rowH;
@@ -391,29 +444,28 @@ void Paint(HWND hwnd) {
       int maxScroll = MaxScroll(s);
       int ty = s.rcList.top + u.S(4);
       if (maxScroll > 0) ty += (track - thumbH) * s.scroll / maxScroll;
-      Gdiplus::Graphics g(dc);
-      FillRound(g, s.rcList.right - u.S(6), ty, u.S(4), thumbH, u.S(2), t.scrollbar, 140);
+      FillRound(g, s.rcList.right - u.S(6), ty, u.S(4), thumbH, u.S(2), t.scrollbar, 150);
     }
   }
 
-  // footer
+  // footer: separator, mono shortcut hint / pause status, item counter
   {
-    Gdiplus::Graphics g(dc);
-    Gdiplus::Pen pen(Gcol(t.sep));
-    g.DrawLine(&pen, 0, s.rcFooter.top, w, s.rcFooter.top);
-    SetBkMode(dc, TRANSPARENT);
-    HFONT old = (HFONT)SelectObject(dc, u.hUiSmall);
+    g.DrawLine(&framePen, 0, s.rcFooter.top, w, s.rcFooter.top);
+    HFONT old = (HFONT)SelectObject(dc, u.hMono);
     Settings& st = Settings::I();
-    wstring hint = st.pauseMonitoring
-                       ? L"Monitoring paused — new copies are not recorded"
-                       : L"Enter paste · Del delete · Ctrl+P pin · Esc close";
-    SetTextColor(dc, st.pauseMonitoring ? t.accent : t.textDim);
+    const wchar_t* hint = st.pauseMonitoring
+                              ? L"monitoring paused - new copies are not recorded"
+                              : L"enter paste \xB7 del delete \xB7 ctrl+p pin \xB7 esc close";
+    SetTextColor(dc, st.pauseMonitoring ? t.error : t.textMuted);
     RECT rcH = {u.pad, s.rcFooter.top, s.rcGear.left - u.S(8), s.rcFooter.bottom};
-    DrawTextW(dc, hint.c_str(), (int)hint.size(), &rcH,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    DrawTextW(dc, hint, -1, &rcH, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    wchar_t count[32];
+    swprintf(count, 32, L"%d/%d", (int)s.view.size(), (int)a.history.TotalCount());
+    SetTextColor(dc, t.textMuted);
+    RECT rcC = {s.rcClose.left - u.S(120), s.rcFooter.top, s.rcClose.right - u.S(4),
+                s.rcFooter.bottom};
+    DrawTextW(dc, count, -1, &rcC, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
     SelectObject(dc, old);
-    DrawGlyph(dc, s.rcGear.left, s.rcGear.top, s.rcGear.right - s.rcGear.left,
-              s.rcGear.bottom - s.rcGear.top, (wchar_t)GLYPH_GEAR, t.textDim, u.hIcon);
   }
 
   BitBlt(wdc, 0, 0, w, h, dc, 0, 0, SRCCOPY);
@@ -439,8 +491,8 @@ RECT RowRect(PopupState& s, int idx) {
 int PinBtnRect(PopupState& s, int idx, RECT* out) {
   RECT rcRow = RowRect(s, idx);
   UiCtx& u = A().ui;
-  int btn = u.S(26);
-  int delX = rcRow.right - u.S(10) - btn;
+  int btn = u.S(24);
+  int delX = rcRow.right - u.S(14) - btn;  // card inset + inner pad, matches DrawRow
   int pinX = delX - btn - u.S(2);
   int btnY = rcRow.top + ((rcRow.bottom - rcRow.top) - btn) / 2;
   *out = {pinX, btnY, pinX + btn, btnY + btn};
@@ -450,8 +502,8 @@ int PinBtnRect(PopupState& s, int idx, RECT* out) {
 int DelBtnRect(PopupState& s, int idx, RECT* out) {
   RECT rcRow = RowRect(s, idx);
   UiCtx& u = A().ui;
-  int btn = u.S(26);
-  int delX = rcRow.right - u.S(10) - btn;
+  int btn = u.S(24);
+  int delX = rcRow.right - u.S(14) - btn;
   int btnY = rcRow.top + ((rcRow.bottom - rcRow.top) - btn) / 2;
   *out = {delX, btnY, delX + btn, btnY + btn};
   return 1;
@@ -656,8 +708,14 @@ static LRESULT CALLBACK EditProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, D
         case VK_RETURN: PostMessageW(A().hwndMain, WM_APP_KEY, (WPARAM)KeyCmd::Enter, 0); return 0;
         case VK_ESCAPE: PostMessageW(A().hwndMain, WM_APP_KEY, (WPARAM)KeyCmd::Esc, 0); return 0;
         case VK_DELETE:
-          PostMessageW(A().hwndMain, WM_APP_KEY, (WPARAM)KeyCmd::Delete, 0);
-          return 0;
+          // empty search: Delete removes the selected history item; with
+          // search text present it forward-deletes in the field like a
+          // normal text editor (was previously swallowed entirely)
+          if (GetWindowTextLengthW(h) == 0) {
+            PostMessageW(A().hwndMain, WM_APP_KEY, (WPARAM)KeyCmd::Delete, 0);
+            return 0;
+          }
+          break;
         case 'P':
           if (GetKeyState(VK_CONTROL) & 0x8000) {
             PostMessageW(A().hwndMain, WM_APP_KEY, (WPARAM)KeyCmd::Pin, 0);
@@ -737,9 +795,11 @@ static LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
     case WM_COMMAND:
       // search-as-you-type: fired by the edit control on every keystroke only
       if (HIWORD(wParam) == EN_CHANGE && (HWND)lParam == a.hwndEdit) {
-        wchar_t buf[256];
-        int n = GetWindowTextW(a.hwndEdit, buf, 256);
-        s.search.assign(buf, n);
+        int n = GetWindowTextLengthW(a.hwndEdit);
+        if (n > 8192) n = 8192;  // sane cap: no unbounded allocation from a paste
+        std::vector<wchar_t> buf((size_t)n + 1);
+        GetWindowTextW(a.hwndEdit, buf.data(), n + 1);
+        s.search.assign(buf.data(), (size_t)n);
         s.searchLower = ToLowerW(s.search);
         s.sel = 0;
         s.scroll = 0;
@@ -832,8 +892,21 @@ static LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
       }
+      // clear-search button
+      if (!s.search.empty() &&
+          InRect({s.rcSearch.right - a.ui.S(28), s.rcSearch.top, s.rcSearch.right,
+                  s.rcSearch.bottom},
+                 x, y)) {
+        SetWindowTextW(a.hwndEdit, L"");  // EN_CHANGE rebuilds the view
+        SetFocus(a.hwndEdit);
+        return 0;
+      }
       if (InRect(s.rcGear, x, y)) {
         OpenSettingsWindow();
+        return 0;
+      }
+      if (InRect(s.rcClose, x, y)) {
+        a.HidePopup(true);
         return 0;
       }
       int row = RowAtY(s, y);
@@ -941,7 +1014,7 @@ static LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             struct OPENASINFO_ { PCWSTR pcszFile; PCWSTR pcszClass; int oaifInFlags; };
             using PFN = HRESULT (WINAPI *)(HWND, const OPENASINFO_ *);
             HMODULE sh = GetModuleHandleW(L"shell32.dll");
-            PFN openWith = sh ? (PFN)GetProcAddress(sh, "SHOpenWithDialog") : nullptr;
+            PFN openWith = sh ? (PFN)(void*)GetProcAddress(sh, "SHOpenWithDialog") : nullptr;
             wstring path = BlobDir() + L"\\" + Utf8ToUtf16(it->imgFile);
             g_openWithDialogOpen = true;  // keep the popup visible behind the picker
             bool launched = false;
@@ -1026,7 +1099,7 @@ bool CreatePopupWindow(HINSTANCE hInst) {
   HMODULE dwm = GetModuleHandleW(L"dwmapi.dll");
   if (dwm) {
     using Fn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
-    if (Fn f = (Fn)GetProcAddress(dwm, "DwmSetWindowAttribute")) {
+    if (Fn f = (Fn)(void*)GetProcAddress(dwm, "DwmSetWindowAttribute")) {
       DWORD pref = 2;
       f(a.hwndMain, 33, &pref, sizeof(pref));
     }

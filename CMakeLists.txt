@@ -66,7 +66,22 @@ endif()
 
 set_target_properties(ClipVault PROPERTIES OUTPUT_NAME "ClipVault")
 
-# deterministic core regression tests (blob GC, DIB bounds, history edges)
+# app.rc embeds app.ico via #include, but the Ninja RC step tracks no header
+# deps for windres — without this, a regenerated icon would be silently
+# ignored. The stamp forces a resource recompile whenever the icon changes.
+set(_icon_stamp ${CMAKE_CURRENT_BINARY_DIR}/icon_update.stamp)
+add_custom_command(
+  OUTPUT ${_icon_stamp}
+  COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_CURRENT_SOURCE_DIR}/resources/app.rc
+  COMMAND ${CMAKE_COMMAND} -E touch ${_icon_stamp}
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/resources/app.ico
+  COMMENT "app.ico changed - forcing resource recompile"
+)
+add_custom_target(icon_touch ALL DEPENDS ${_icon_stamp})
+add_dependencies(ClipVault icon_touch)
+
+# deterministic core regression tests (blob GC, DIB bounds, history edges,
+# restore safety, config migration, JSON, theme contrast)
 add_executable(test_core EXCLUDE_FROM_ALL
   tests/test_core.cpp
   src/history.cpp
@@ -75,6 +90,7 @@ add_executable(test_core EXCLUDE_FROM_ALL
   src/theme.cpp
   src/util.cpp
   src/imaging.cpp
+  src/restore.cpp
 )
 target_compile_definitions(test_core PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(test_core PRIVATE gdiplus gdi32 user32 shell32 advapi32 ole32 uuid)

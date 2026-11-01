@@ -1,12 +1,16 @@
 // gen_icon.cpp — generates resources/app.ico (pure C++, no dependencies).
-// A modern flat clipboard glyph: accent rounded square, white paper, clip, lines.
+// Blocky Phosphor identity: flat dark board (#111412) with a thin border,
+// surface panel (#181D19), green clip (#5FAD78) and the selected-row accent
+// bar + history lines (#8BCF9B) — the popup's visual language, miniaturized.
 #include <windows.h>
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <vector>
+// NOTE: std::ofstream segfaults at -O2 on the current MinGW-w64 GCC 16.1.0
+// toolchain (reproduced with a 7-line program), so the ICO is written via
+// FILE* instead.
 
 struct Img {
   int n;
@@ -49,10 +53,10 @@ static void Blend(Img& im, int x, int y, uint8_t b, uint8_t g, uint8_t r, double
   double dstA = im.px[i + 3];
   double outA = a + dstA * (1.0 - a / 255.0);
   if (outA <= 0) return;
+  const uint8_t src[3] = {b, g, r};  // no (&b)[k] aliasing trick: it is UB
   for (int k = 0; k < 3; k++) {
-    double src = (double)((const uint8_t*)&b)[k];
     double dst = im.px[i + k];
-    im.px[i + k] = (uint8_t)((src * a + dst * dstA * (1.0 - a / 255.0)) / outA + 0.5);
+    im.px[i + k] = (uint8_t)((src[k] * a + dst * dstA * (1.0 - a / 255.0)) / outA + 0.5);
   }
   im.px[i + 3] = (uint8_t)(outA + 0.5);
 }
@@ -79,33 +83,31 @@ int main(int argc, char** argv) {
     Img im(n);
     double m = n * 0.06;                 // margin
     double x0 = m, y0 = m, x1 = n - m, y1 = n - m;
-    double rad = n * 0.22;
+    double rad = n * 0.13;               // blocky: minimal corner radius
 
-    // board: vertical gradient #4FC3FF -> #2470E8
-    for (int y = 0; y < n; y++) {
-      double t = (double)y / n;
-      uint8_t b = (uint8_t)(0xFF - t * (0xFF - 0xE8));
-      uint8_t g = (uint8_t)(0xC3 - t * (0xC3 - 0x70));
-      uint8_t r = (uint8_t)(0x4F - t * (0x4F - 0x24));
+    // board: thin border (#2B342D) around the flat dark background (#111412)
+    DrawRoundRect(im, x0, y0, x1, y1, rad, 0x2D, 0x34, 0x2B);
+    double bw = n * 0.025;  // border width
+    for (int y = 0; y < n; y++)
       for (int x = 0; x < n; x++) {
-        double cov = RoundRectCoverage(x, y, x0, y0, x1, y1, rad);
-        if (cov > 0) Blend(im, x, y, b, g, r, cov);
+        double cov = RoundRectCoverage(x, y, x0 + bw, y0 + bw, x1 - bw, y1 - bw, rad * 0.85);
+        if (cov > 0) Blend(im, x, y, 0x12, 0x14, 0x11, cov);
       }
-    }
 
-    // paper (white card, slightly rotated look avoided for simplicity)
-    double px0 = n * 0.24, py0 = n * 0.22, px1 = n * 0.76, py1 = n * 0.88;
-    DrawRoundRect(im, px0, py0, px1, py1, n * 0.06, 0xFF, 0xFF, 0xFF);
+    // paper: surface panel (#181D19), nearly square
+    double px0 = n * 0.26, py0 = n * 0.24, px1 = n * 0.74, py1 = n * 0.86;
+    DrawRoundRect(im, px0, py0, px1, py1, n * 0.04, 0x19, 0x1D, 0x18);
 
-    // clip (dark accent tab on top of paper)
+    // clip: secondary accent (#5FAD78), blocky tab on top of the paper
     double cx0 = n * 0.40, cy0 = n * 0.16, cx1 = n * 0.60, cy1 = n * 0.30;
-    DrawRoundRect(im, cx0, cy0, cx1, cy1, n * 0.05, 0xB0, 0x3A, 0x0E);  // #0E3AB0 BGR
+    DrawRoundRect(im, cx0, cy0, cx1, cy1, n * 0.04, 0x78, 0xAD, 0x5F);
 
-    // text lines on the paper: two gray + one accent
-    double lx0 = n * 0.31, lx1 = n * 0.69;
-    DrawRoundRect(im, lx0, n * 0.40, lx1, n * 0.44, n * 0.02, 0xD6, 0xCE, 0xC9);  // #C9CED6
-    DrawRoundRect(im, lx0, n * 0.52, lx1, n * 0.56, n * 0.02, 0xD6, 0xCE, 0xC9);
-    DrawRoundRect(im, lx0, n * 0.64, n * 0.55, n * 0.68, n * 0.02, 0xF0, 0x8F, 0x35);  // accent
+    // selected-row motif: accent bar (#8BCF9B) + history lines (dim, dim, accent)
+    DrawRoundRect(im, n * 0.30, n * 0.38, n * 0.335, n * 0.74, n * 0.015, 0x9B, 0xCF, 0x8B);
+    double lx0 = n * 0.38, lx1 = n * 0.68;
+    DrawRoundRect(im, lx0, n * 0.40, lx1, n * 0.44, n * 0.015, 0x9A, 0xA4, 0x98);
+    DrawRoundRect(im, lx0, n * 0.52, lx1, n * 0.56, n * 0.015, 0x9A, 0xA4, 0x98);
+    DrawRoundRect(im, lx0, n * 0.64, n * 0.58, n * 0.68, n * 0.015, 0x9B, 0xCF, 0x8B);
 
     // pack as BMP-in-ICO (bottom-up rows + AND mask)
     size_t rowBytes = ((size_t)n + 31) / 32 * 4;
@@ -159,9 +161,17 @@ int main(int argc, char** argv) {
   for (auto& e : entries)
     for (uint8_t v : e.bmp) ico.push_back(v);
 
-  std::ofstream f(out, std::ios::binary);
-  f.write((const char*)ico.data(), ico.size());
-  f.close();
+  FILE* f = fopen(out, "wb");
+  if (!f) {
+    printf("ERROR: cannot open %s\n", out);
+    return 1;
+  }
+  size_t put = fwrite(ico.data(), 1, ico.size(), f);
+  fclose(f);
+  if (put != ico.size()) {
+    printf("ERROR: short write to %s\n", out);
+    return 1;
+  }
   printf("wrote %s (%zu bytes)\n", out, ico.size());
-  return f ? 0 : 1;
+  return 0;
 }

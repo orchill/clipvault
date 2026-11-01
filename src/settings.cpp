@@ -31,6 +31,22 @@ bool Settings::Load() {
   Json j;
   if (!Json::parse(jdata, jlen, j)) return false;  // corrupt -> defaults
 
+  // Migration: remember keys this build does not know (e.g. legacy
+  // "checkUpdatesOnStartup") so Save() writes them back untouched. Nothing
+  // the user's config contains is ever silently dropped.
+  static const wchar_t* const kKnown[] = {
+      L"version", L"hotkey",     L"autoPaste",    L"showTray",   L"startWithWindows",
+      L"startInBackground", L"maxItems", L"persist", L"dupMode", L"autoCleanDays",
+      L"maxImageMB", L"pauseMonitoring", L"clearOnExit", L"themeMode", L"compactRows",
+      L"firstRun", L"excludedApps"};
+  extraFields = Json::Obj();
+  for (auto& kv : j.o) {
+    bool known = false;
+    for (auto* k : kKnown)
+      if (kv.first == k) { known = true; break; }
+    if (!known) extraFields.o.push_back(kv);
+  }
+
   const Json* hk = j.get(L"hotkey");
   if (hk && hk->t == Json::OBJ) {
     hotkeyMods = (UINT)hk->asInt(L"mod", (i64)hotkeyMods);
@@ -54,7 +70,12 @@ bool Settings::Load() {
   clearOnExit = j.get(L"clearOnExit") ? j.get(L"clearOnExit")->asBool(clearOnExit) : clearOnExit;
   themeMode = (int)j.asInt(L"themeMode", themeMode);
   compactRows = j.get(L"compactRows") ? j.get(L"compactRows")->asBool(compactRows) : compactRows;
-  firstRun = j.get(L"firstRun") ? j.get(L"firstRun")->asBool(firstRun) : firstRun;
+  // Migration: an existing config without an explicit firstRun flag belongs
+  // to an existing user — never replay the first-run balloon after an upgrade.
+  if (const Json* fr = j.get(L"firstRun"))
+    firstRun = fr->asBool(firstRun);
+  else
+    firstRun = false;
 
   if (const Json* ex = j.get(L"excludedApps"); ex && ex->t == Json::ARR) {
     excludedApps.clear();
@@ -88,6 +109,8 @@ bool Settings::Save() const {
   Json arr = Json::Arr();
   for (auto& e : excludedApps) arr.a.push_back(Json::S(e));
   j.set(L"excludedApps", std::move(arr));
+  // write back keys from other schema versions untouched
+  for (auto& kv : extraFields.o) j.o.push_back(kv);
   string out = j.dump();
   return WriteAllBytesAtomic(ConfigPath(), out.data(), out.size());
 }

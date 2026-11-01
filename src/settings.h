@@ -29,11 +29,15 @@ struct Settings {
   std::vector<wstring> excludedApps;  // lower-case exe names, e.g. "keepass.exe"
 
   // Appearance
-  int themeMode = (int)ThemeMode::System;
-  bool compactRows = false;
+  int themeMode = (int)ThemeMode::Dark;  // Phosphor Dark is the default theme
+  bool compactRows = true;               // reasonably compact interface by default
   bool hoverPreview = true;  // large image preview on hover (v2)
 
   bool firstRun = true;
+
+  // Unknown top-level keys from older/newer config schemas, preserved on save
+  // so an upgrade never silently deletes fields it does not understand.
+  Json extraFields;
 
   bool Load();
   bool Save() const;

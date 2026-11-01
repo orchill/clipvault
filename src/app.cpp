@@ -11,8 +11,21 @@
 
 #include <cstdio>
 
-static FILE* alog() { static FILE* f = nullptr; if (!f) f = fopen("C:\\Users\\caner\\AppData\\Local\\ClipVault\\app.log", "a"); return f; }
-#define ALOG(...) do { FILE* f = alog(); if (f) { fprintf(f, "%lu ", (unsigned long)GetTickCount64()); fprintf(f, __VA_ARGS__); fprintf(f, "\n"); fflush(f); } } while (0)
+// Diagnostic logging: opt-in via CLIPVAULT_DEBUG=1, written to <DataDir>\app.log
+// (never the hardcoded path of a developer machine). Event flags and ids only —
+// clipboard content is never logged.
+static FILE* alog() {
+  static bool enabled = [] {
+    wchar_t buf[8] = {};
+    DWORD n = GetEnvironmentVariableW(L"CLIPVAULT_DEBUG", buf, 8);
+    return n > 0 && n < 8 && buf[0] != L'0';
+  }();
+  static FILE* f = nullptr;
+  if (!enabled) return nullptr;
+  if (!f) f = _wfopen((cv::DataDir() + L"\\app.log").c_str(), L"a");
+  return f;
+}
+#define ALOG(...) do { FILE* f = alog(); if (f) { fprintf(f, "%llu ", (unsigned long long)GetTickCount64()); fprintf(f, __VA_ARGS__); fprintf(f, "\n"); fflush(f); } } while (0)
 
 
 
@@ -354,9 +367,13 @@ void App::RestoreAndPaste(Item* it) {
   if (ok) {
     lastSelfHash = it->hash;
     lastSelfTs = NowMs();
+  } else {
+    // restoration failed (blob missing / clipboard locked): keep the popup
+    // open — the unchanged clipboard is the feedback, and the user can retry
+    return;
   }
   HidePopup(true);
-  if (ok && Settings::I().autoPaste && prevWindow && IsWindow(prevWindow)) {
+  if (Settings::I().autoPaste && prevWindow && IsWindow(prevWindow)) {
     SetForegroundWindow(prevWindow);
     SetTimer(hwndMain, TIMER_PASTE, 90, nullptr);
   }
@@ -514,9 +531,13 @@ static void ShowTrayMenu(HWND hwnd) {
       PopupRefresh();
       break;
     case 1005:
-      a.history.ClearAll();
-      a.SchedulePersist();
-      PopupRefresh();
+      // destructive and includes pinned items: confirm deliberately
+      if (MessageBoxW(hwnd, L"Delete the entire clipboard history, including pinned items?",
+                      L"ClipVault", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
+        a.history.ClearAll();
+        a.SchedulePersist();
+        PopupRefresh();
+      }
       break;
     case 1006:
       ShellExecuteW(nullptr, L"open", DataDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);

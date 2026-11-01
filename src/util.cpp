@@ -82,14 +82,15 @@ wstring RelativeTime(u64 tsMs) {
   if (hr < 24) { swprintf(buf, 64, L"%lldh", (long long)hr); return buf; }
   i64 day = hr / 24;
   if (day < 7) { swprintf(buf, 64, L"%lldd", (long long)day); return buf; }
-  // absolute date for older items
+  // absolute date for older items (user's local timezone, not UTC)
   FILETIME ft;
   ULARGE_INTEGER li;
   li.QuadPart = (u64)tsMs * 10000ULL;
   ft.dwLowDateTime = li.LowPart;
   ft.dwHighDateTime = li.HighPart;
-  SYSTEMTIME st;
-  FileTimeToSystemTime(&ft, &st);
+  SYSTEMTIME stUtc, st;
+  FileTimeToSystemTime(&ft, &stUtc);
+  SystemTimeToTzSpecificLocalTime(nullptr, &stUtc, &st);
   swprintf(buf, 64, L"%d/%02d", st.wMonth, st.wDay);
   return buf;
 }
@@ -161,6 +162,17 @@ wstring ExePath() {
 static void EnsureDir(const wstring& dir) { CreateDirectoryW(dir.c_str(), nullptr); }
 
 wstring DataDir() {
+  // Test/portable hook: CLIPVAULT_DATA_DIR redirects the data root so tests run
+  // hermetically instead of touching the real %LOCALAPPDATA%\ClipVault.
+  wchar_t env[MAX_PATH];
+  DWORD n = GetEnvironmentVariableW(L"CLIPVAULT_DATA_DIR", env, MAX_PATH);
+  if (n > 0 && n < MAX_PATH) {
+    wstring dir(env, n);
+    while (!dir.empty() && (dir.back() == L'\\' || dir.back() == L'/')) dir.pop_back();
+    EnsureDir(dir);
+    EnsureDir(dir + L"\\blobs");
+    return dir;
+  }
   PWSTR raw = nullptr;
   wstring base;
   if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &raw))) {
@@ -363,15 +375,41 @@ struct Parser {
               else if (h >= 'A' && h <= 'F') wc |= h - 'A' + 10;
               else { fail = true; return false; }
             }
+            unsigned int cp = wc;
+            if (wc >= 0xD800 && wc <= 0xDBFF && end - p >= 6 && p[0] == '\\' && p[1] == 'u') {
+              // combine a valid \uXXXX\uXXXX surrogate pair (astral characters)
+              const char* q = p + 2;
+              wchar_t lo = 0;
+              bool pairOk = true;
+              for (int k = 0; k < 4; k++) {
+                char h = q[k];
+                lo <<= 4;
+                if (h >= '0' && h <= '9') lo |= h - '0';
+                else if (h >= 'a' && h <= 'f') lo |= h - 'a' + 10;
+                else if (h >= 'A' && h <= 'F') lo |= h - 'A' + 10;
+                else { pairOk = false; break; }
+              }
+              if (pairOk && lo >= 0xDC00 && lo <= 0xDFFF) {
+                cp = 0x10000u + ((unsigned int)(wc - 0xD800) << 10) + (unsigned int)(lo - 0xDC00);
+                p = q + 4;
+              }
+              // invalid or unpaired: fall through, the lone half is encoded as
+              // before (U+FFFD on load) — same behavior, never a crash
+            }
             // encode as utf8
-            if (wc < 0x80) u8 += (char)wc;
-            else if (wc < 0x800) {
-              u8 += (char)(0xC0 | (wc >> 6));
-              u8 += (char)(0x80 | (wc & 0x3F));
+            if (cp < 0x80) u8 += (char)cp;
+            else if (cp < 0x800) {
+              u8 += (char)(0xC0 | (cp >> 6));
+              u8 += (char)(0x80 | (cp & 0x3F));
+            } else if (cp < 0x10000) {
+              u8 += (char)(0xE0 | (cp >> 12));
+              u8 += (char)(0x80 | ((cp >> 6) & 0x3F));
+              u8 += (char)(0x80 | (cp & 0x3F));
             } else {
-              u8 += (char)(0xE0 | (wc >> 12));
-              u8 += (char)(0x80 | ((wc >> 6) & 0x3F));
-              u8 += (char)(0x80 | (wc & 0x3F));
+              u8 += (char)(0xF0 | (cp >> 18));
+              u8 += (char)(0x80 | ((cp >> 12) & 0x3F));
+              u8 += (char)(0x80 | ((cp >> 6) & 0x3F));
+              u8 += (char)(0x80 | (cp & 0x3F));
             }
             break;
           }
@@ -419,6 +457,7 @@ struct Parser {
 }  // namespace
 
 bool Json::parse(const char* data, size_t len, Json& out) {
+  out = Json();  // parse replaces: a reused node must not keep old members
   Parser ps{data, data + len};
   if (!ps.parseValue(out)) return false;
   ps.ws();

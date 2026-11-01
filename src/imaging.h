@@ -26,6 +26,8 @@ using NotifyFn = void (*)(ImageResult*);  // posted via app-provided bridge
 void ImagingStart(HWND notifyWnd, UINT msg);
 void ImagingStop();
 void ImagingPost(std::shared_ptr<ImageJob> job);
+// Capture jobs dropped by the bounded queue since start (diagnostic).
+int ImagingSkippedCaptures();
 
 // Converts a raw clipboard DIB to 32bpp top-down BGRA (alpha fixed to opaque when absent).
 bool DibToBgra(const std::vector<u8>& header, const std::vector<u8>& bits, bool alphaHint,

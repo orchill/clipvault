@@ -24,6 +24,7 @@ enum CtrlId {
   ID_HOTKEY,
   ID_AUTOPASTE,
   ID_MAXITEMS,
+  ID_IMAGEBUDGET,
   ID_PERSIST,
   ID_DUP,
   ID_AUTOCLEAN,
@@ -48,8 +49,10 @@ struct SettingsUi {
   HWND statusLabel = nullptr;
   bool hotkeyConflict = false;
   bool capturing = false;
-  HFONT font = nullptr, fontBold = nullptr;
+  // Fonts are always read live from A().ui (ApplyDpi may recreate them while
+  // this window is open — caching HFONTs here would hold deleted handles).
   HBRUSH bgBrush = nullptr, surfaceBrush = nullptr;
+  COLORREF bgFrom = 0, surfaceFrom = 0;
   UiCtx* u = nullptr;
 };
 
@@ -72,12 +75,30 @@ struct Laid {
   HWND h;
   int xd, yd, wd, hd;
   int anchor;
+  int fontKind;  // 0 = regular, 1 = bold (for live WM_SETFONT refresh)
 };
 std::vector<Laid> g_laid;
 int g_contentH = 0;  // total content height, DIP
 
-void RegisterLaid(HWND h, int xd, int yd, int wd, int hd, int anchor) {
-  g_laid.push_back({h, xd, yd, wd, hd, anchor});
+void RegisterLaid(HWND h, int xd, int yd, int wd, int hd, int anchor, int fontKind = 0) {
+  g_laid.push_back({h, xd, yd, wd, hd, anchor, fontKind});
+}
+
+// Re-send current fonts after a theme/DPI change recreated them under us.
+void RefreshFonts() {
+  if (!g_ui.u) return;
+  for (auto& L : g_laid)
+    SendMessageW(L.h, WM_SETFONT, (WPARAM)(L.fontKind ? g_ui.u->hUiBold : g_ui.u->hUi), TRUE);
+  InvalidateRect(g_ui.hwnd, nullptr, TRUE);
+}
+
+HBRUSH ThemedBrush(HBRUSH& brush, COLORREF& from, COLORREF now) {
+  if (!brush || from != now) {  // theme switch: rebuild, don't reuse
+    if (brush) DeleteObject(brush);
+    brush = CreateSolidBrush(now);
+    from = now;
+  }
+  return brush;
 }
 
 void Reposition() {
@@ -109,6 +130,9 @@ void Reposition() {
 void UpdateHotkeyStatus();
 
 void SetCtrlTheme(HWND h, const wchar_t* theme = L"DarkMode_Explorer") {
+  // Dark visual styles draw their own (white) label text — they must only be
+  // applied in the dark theme, otherwise light-mode labels become unreadable.
+  if (!g_ui.u || !g_ui.u->th.dark) return;
   SetWindowTheme(h, theme, nullptr);
 }
 
@@ -118,7 +142,7 @@ HWND AddCheck(HWND parent, int id, const wchar_t* label, int xd, int yd, int wd)
                            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, u.S(xd),
                            u.S(yd), u.S(wd), u.S(24), parent, (HMENU)(INT_PTR)id, nullptr,
                            nullptr);
-  SendMessageW(h, WM_SETFONT, (WPARAM)g_ui.font, TRUE);
+  SendMessageW(h, WM_SETFONT, (WPARAM)u.hUi, TRUE);
   SetCtrlTheme(h);
   RegisterLaid(h, xd, yd, wd, 24, A_LEFT);
   return h;
@@ -128,8 +152,8 @@ HWND AddLabel(HWND parent, const wchar_t* text, int xd, int yd, int wd, int hd, 
   UiCtx& u = *g_ui.u;
   HWND h = CreateWindowExW(0, L"STATIC", text, WS_CHILD | WS_VISIBLE, u.S(xd), u.S(yd),
                            u.S(wd), u.S(hd), parent, nullptr, nullptr, nullptr);
-  SendMessageW(h, WM_SETFONT, (WPARAM)(bold ? g_ui.fontBold : g_ui.font), TRUE);
-  RegisterLaid(h, xd, yd, wd, hd, A_LEFT);
+  SendMessageW(h, WM_SETFONT, (WPARAM)(bold ? u.hUiBold : u.hUi), TRUE);
+  RegisterLaid(h, xd, yd, wd, hd, A_LEFT, bold ? 1 : 0);
   return h;
 }
 
@@ -139,7 +163,7 @@ HWND AddCombo(HWND parent, int id, int xd, int yd, int wd) {
                            WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST,
                            u.S(xd), u.S(yd), u.S(wd), u.S(240), parent,
                            (HMENU)(INT_PTR)id, nullptr, nullptr);
-  SendMessageW(h, WM_SETFONT, (WPARAM)g_ui.font, TRUE);
+  SendMessageW(h, WM_SETFONT, (WPARAM)u.hUi, TRUE);
   SetCtrlTheme(h, L"DarkMode_CFD");
   RegisterLaid(h, xd, yd, wd, 24, A_LEFT);
   return h;
@@ -152,7 +176,7 @@ HWND AddButton(HWND parent, int id, const wchar_t* label, int xd, int yd, int wd
                            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | BS_OWNERDRAW,
                            u.S(xd), u.S(yd), u.S(wd), u.S(hd), parent,
                            (HMENU)(INT_PTR)id, nullptr, nullptr);
-  SendMessageW(h, WM_SETFONT, (WPARAM)g_ui.font, TRUE);
+  SendMessageW(h, WM_SETFONT, (WPARAM)u.hUi, TRUE);
   RegisterLaid(h, xd, yd, wd, hd, anchor);
   return h;
 }
@@ -186,7 +210,7 @@ void PaintButton(HWND hwnd, DRAWITEMSTRUCT* dis) {
     auto p = std::make_unique<Gdiplus::GraphicsPath>();
     int x = rc.left + inset, y = rc.top + inset;
     int w = rc.right - rc.left - inset * 2, h = rc.bottom - rc.top - inset * 2;
-    int r = u.S(9);
+    int r = u.rad;  // blocky: minimal radius
     int d = r * 2;
     if (d > w) d = w;
     if (d > h) d = h;
@@ -206,9 +230,13 @@ void PaintButton(HWND hwnd, DRAWITEMSTRUCT* dis) {
     border = g_ui.capturing ? t.accent : t.sep;
     txt = g_ui.capturing ? t.accent : t.text;
   } else if (id == ID_SAVE) {
-    fill = pressed ? Mix(t.accent, t.bg, 25) : t.accent;
+    fill = pressed ? Mix(t.accent2, t.bg, 30) : t.accent2;
     border = fill;
-    txt = t.dark ? RGB(0x10, 0x12, 0x18) : RGB(0xFF, 0xFF, 0xFF);
+    txt = t.chipText;
+  } else if (id == ID_CLEARALL || id == ID_CLEARUNPIN) {
+    fill = pressed ? t.hover : t.surface;
+    border = t.sep;
+    txt = t.textDim;
   } else {
     fill = pressed ? t.hover : t.surface;
     border = t.sep;
@@ -224,7 +252,7 @@ void PaintButton(HWND hwnd, DRAWITEMSTRUCT* dis) {
 
   SetBkMode(dc, TRANSPARENT);
   SetTextColor(dc, txt);
-  HFONT old = (HFONT)SelectObject(dc, id == ID_SAVE ? g_ui.fontBold : g_ui.font);
+  HFONT old = (HFONT)SelectObject(dc, id == ID_SAVE ? u.hUiBold : u.hUi);
   DrawTextW(dc, text, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
   SelectObject(dc, old);
 }
@@ -269,6 +297,10 @@ void LoadValues() {
   ComboSetSel(cb, s.maxItems <= 25 ? 0 : s.maxItems <= 50 ? 1 : s.maxItems <= 100 ? 2
                                                      : s.maxItems <= 200          ? 3
                                                                                   : 4);
+  cb = GetDlgItem(g_ui.hwnd, ID_IMAGEBUDGET);
+  ComboSetSel(cb, s.maxImageMB <= 100 ? 0 : s.maxImageMB <= 200 ? 1
+                                              : s.maxImageMB <= 500 ? 2
+                                                                    : 3);
   cb = GetDlgItem(g_ui.hwnd, ID_DUP);
   ComboSetSel(cb, s.dupMode);
   cb = GetDlgItem(g_ui.hwnd, ID_AUTOCLEAN);
@@ -306,6 +338,9 @@ void SaveValues() {
   static const int items[5] = {25, 50, 100, 200, 500};
   int sel = ComboSel(GetDlgItem(g_ui.hwnd, ID_MAXITEMS));
   if (sel >= 0 && sel < 5) s.maxItems = items[sel];
+  static const int budgets[4] = {100, 200, 500, 1024};
+  sel = ComboSel(GetDlgItem(g_ui.hwnd, ID_IMAGEBUDGET));
+  if (sel >= 0 && sel < 4) s.maxImageMB = budgets[sel];
   sel = ComboSel(GetDlgItem(g_ui.hwnd, ID_DUP));
   if (sel >= 0) s.dupMode = sel;
   static const int days[5] = {0, 1, 3, 7, 30};
@@ -395,21 +430,34 @@ LRESULT CALLBACK HotkeyBtnProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWO
 
 // ---------------- window proc ----------------
 
+// Title bar: dark/light flag plus Phosphor caption, text and border colors.
+// The color attributes (34/35/36) are Windows 11; older systems reject them
+// harmlessly and keep the standard caption.
+void ApplyDwmFrame(HWND hwnd) {
+  if (!g_ui.u) return;
+  Theme& t = g_ui.u->th;
+  BOOL dark = t.dark ? TRUE : FALSE;
+  DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
+  DWORD pref = 2;
+  DwmSetWindowAttribute(hwnd, 33, &pref, sizeof(pref));
+  COLORREF caption = t.surface, text = t.text, border = t.sep;
+  DwmSetWindowAttribute(hwnd, 35, &caption, sizeof(caption));
+  DwmSetWindowAttribute(hwnd, 36, &text, sizeof(text));
+  DwmSetWindowAttribute(hwnd, 34, &border, sizeof(border));
+}
+
 LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
   switch (msg) {
     case WM_CREATE: {
       g_ui.hwnd = hwnd;
       UiCtx& u = A().ui;
       g_ui.u = &A().ui;
-      g_ui.font = u.hUi;
-      g_ui.fontBold = u.hUiBold;
       g_ui.bgBrush = CreateSolidBrush(u.th.bg);
+      g_ui.bgFrom = u.th.bg;
       g_ui.surfaceBrush = CreateSolidBrush(u.th.surface);
+      g_ui.surfaceFrom = u.th.surface;
 
-      BOOL dark = u.th.dark ? TRUE : FALSE;
-      DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
-      DWORD pref = 2;
-      DwmSetWindowAttribute(hwnd, 33, &pref, sizeof(pref));
+      ApplyDwmFrame(hwnd);
 
       g_sections.clear();
       g_laid.clear();
@@ -426,7 +474,7 @@ LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
       };
 
       // ---- General ----
-      beginSection(L"General");
+      beginSection(L"GENERAL");
       AddCheck(hwnd, ID_STARTWIN, L"Start with Windows", kMargin + 16, y, kW - 64); y += 27;
       AddCheck(hwnd, ID_STARTBG, L"Start minimized (background only)", kMargin + 16, y, kW - 64); y += 27;
       AddCheck(hwnd, ID_TRAY, L"Show system tray icon", kMargin + 16, y, kW - 64); y += 27;
@@ -434,21 +482,40 @@ LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
       g_ui.hotkeyBtn = AddButton(hwnd, ID_HOTKEY, L"", kMargin + 150, y, 150, 30, A_LEFT);
       SetWindowSubclass(g_ui.hotkeyBtn, HotkeyBtnProc, 1, 0);
       g_ui.statusLabel = AddLabel(hwnd, L"", kMargin + 16, y + 31, kW - 64, 18, false);
-      g_ui.statusLabel = AddLabel(hwnd, L"", kMargin + 16, y + 31, kW - 64, 18, false);
       AddCheck(hwnd, ID_AUTOPASTE, L"Paste immediately on selection (Ctrl+V)", kMargin + 16,
                y + 36, kW - 64);
       y += 64;
       endSection();
 
-      // ---- History ----
-      beginSection(L"History");
+      // ---- Appearance ----
+      beginSection(L"APPEARANCE");
+      AddLabel(hwnd, L"Theme:", kMargin + 16, y + 5, 190, 20, false);
+      HWND cb = AddCombo(hwnd, ID_THEME, kMargin + 210, y, 150);
+      AddComboItem(cb, L"System");
+      AddComboItem(cb, L"Phosphor Dark (default)");
+      AddComboItem(cb, L"Phosphor Light");
+      y += 30;
+      AddCheck(hwnd, ID_COMPACT, L"Compact item spacing", kMargin + 16, y, kW - 64); y += 27;
+      AddCheck(hwnd, ID_HOVERPREVIEW, L"Large preview when hovering images", kMargin + 16, y,
+               kW - 64); y += 27;
+      endSection();
+
+      // ---- History & storage ----
+      beginSection(L"HISTORY && STORAGE");
       AddLabel(hwnd, L"Maximum entries:", kMargin + 16, y + 5, 120, 20, false);
-      HWND cb = AddCombo(hwnd, ID_MAXITEMS, kMargin + 150, y, 150);
+      cb = AddCombo(hwnd, ID_MAXITEMS, kMargin + 150, y, 150);
       AddComboItem(cb, L"25 (default)");
       AddComboItem(cb, L"50");
       AddComboItem(cb, L"100");
       AddComboItem(cb, L"200");
       AddComboItem(cb, L"500");
+      y += 30;
+      AddLabel(hwnd, L"Image storage budget:", kMargin + 16, y + 5, 120, 20, false);
+      cb = AddCombo(hwnd, ID_IMAGEBUDGET, kMargin + 150, y, 150);
+      AddComboItem(cb, L"100 MB");
+      AddComboItem(cb, L"200 MB (default)");
+      AddComboItem(cb, L"500 MB");
+      AddComboItem(cb, L"1 GB");
       y += 30;
       AddCheck(hwnd, ID_PERSIST, L"Save clipboard history between restarts", kMargin + 16, y,
                kW - 64); y += 27;
@@ -466,10 +533,13 @@ LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
       AddComboItem(cb, L"After 7 days");
       AddComboItem(cb, L"After 30 days");
       y += 32;
+      AddButton(hwnd, ID_CLEARUNPIN, L"Clear unpinned", kMargin + 16, y, 118, 28, A_LEFT);
+      AddButton(hwnd, ID_CLEARALL, L"Clear all", kMargin + 144, y, 94, 28, A_LEFT);
+      y += 36;
       endSection();
 
       // ---- Privacy ----
-      beginSection(L"Privacy");
+      beginSection(L"PRIVACY");
       AddCheck(hwnd, ID_PAUSE, L"Pause clipboard monitoring", kMargin + 16, y, kW - 64); y += 27;
       AddCheck(hwnd, ID_CLEAREXIT, L"Clear history on application exit", kMargin + 16, y,
                kW - 64); y += 27;
@@ -483,33 +553,27 @@ LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                                     ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
                                 u.S(kMargin + 16), u.S(y), u.S(kW - kMargin * 2 - 32), u.S(56),
                                 hwnd, (HMENU)(INT_PTR)ID_EXCLUDE, nullptr, nullptr);
-      SendMessageW(ex, WM_SETFONT, (WPARAM)g_ui.font, TRUE);
+      SendMessageW(ex, WM_SETFONT, (WPARAM)u.hUi, TRUE);
       SetCtrlTheme(ex, L"DarkMode_CFD");
       RegisterLaid(ex, kMargin + 16, y, kW - kMargin * 2 - 32, 56, A_STRETCH);
       y += 64;
       endSection();
 
-      // ---- Appearance ----
-      beginSection(L"Appearance");
-      AddLabel(hwnd, L"Theme (light / dark / system):", kMargin + 16, y + 5, 190, 20, false);
-      cb = AddCombo(hwnd, ID_THEME, kMargin + 210, y, 130);
-      AddComboItem(cb, L"System");
-      AddComboItem(cb, L"Dark");
-      AddComboItem(cb, L"Light");
-      y += 30;
-      AddCheck(hwnd, ID_HOVERPREVIEW, L"Large preview when hovering images", kMargin + 16, y,
-               kW - 64); y += 27;
-      AddCheck(hwnd, ID_COMPACT, L"Compact item spacing", kMargin + 16, y, kW - 64); y += 27;
+      // ---- About ----
+      beginSection(L"ABOUT");
+      AddLabel(hwnd, L"ClipVault 1.0", kMargin + 16, y, kW - 64, 18, true);
+      y += 20;
+      AddLabel(hwnd, L"A lightweight native Windows clipboard manager.", kMargin + 16, y,
+               kW - 64, 18, false);
+      y += 18;
+      AddLabel(hwnd, L"github.com/orchill/clipvault \xB7 MIT License", kMargin + 16, y,
+               kW - 64, 18, false);
+      y += 22;
       endSection();
 
       // ---- action row (bottom anchored) ----
-      // left group: clear buttons; right group: Save then Cancel (Cancel is
-      // always the rightmost). The window's minimum width guarantees a gap
-      // between the two groups at any size.
       y += 8;
       g_contentH = y + 44;
-      AddButton(hwnd, ID_CLEARUNPIN, L"Clear unpinned", kMargin, 44, 118, 32, A_BOTTOM_L);
-      AddButton(hwnd, ID_CLEARALL, L"Clear all", kMargin + 128, 44, 94, 32, A_BOTTOM_L);
       AddButton(hwnd, ID_SAVE, L"Save", 116, 44, 90, 32, A_BOTTOM_R);
       AddButton(hwnd, ID_CANCEL, L"Cancel", 16, 44, 90, 32, A_BOTTOM_R);
 
@@ -564,7 +628,7 @@ LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         int x = u.S(kMargin);
         int w = rc.right - 2 * u.S(kMargin);
         int y0 = u.S(sec.top), h = u.S(sec.bottom - sec.top);
-        int r = u.S(9);
+        int r = u.rad;  // blocky: minimal radius
         int d = r * 2;
         if (d > w) d = w;
         if (d > h) d = h;
@@ -577,7 +641,7 @@ LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         Gdiplus::Pen pen(Gdiplus::Color(GetRValue(t.sep), GetGValue(t.sep), GetBValue(t.sep)));
         g.DrawPath(&pen, path.get());
-        HFONT old = (HFONT)SelectObject(dc, g_ui.fontBold);
+        HFONT old = (HFONT)SelectObject(dc, u.hMono);  // technical section labels
         SetTextColor(dc, t.accent);
         RECT rcH = {x + u.S(14), y0 + u.S(7), x + w, y0 + u.S(27)};
         DrawTextW(dc, sec.title, -1, &rcH, DT_LEFT | DT_SINGLELINE);
@@ -609,9 +673,14 @@ LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
           PopupRefresh();
           return 0;
         case ID_CLEARALL:
-          A().history.ClearAll();
-          A().SchedulePersist();
-          PopupRefresh();
+          // destructive and includes pinned items: confirm deliberately
+          if (MessageBoxW(hwnd,
+                          L"Delete the entire clipboard history, including pinned items?",
+                          L"ClipVault", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
+            A().history.ClearAll();
+            A().SchedulePersist();
+            PopupRefresh();
+          }
           return 0;
       }
       break;
@@ -621,23 +690,44 @@ LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
       HDC dc = (HDC)wParam;
       SetBkColor(dc, A().ui.th.bg);
       SetTextColor(dc, A().ui.th.text);
-      return (LRESULT)g_ui.bgBrush;
+      return (LRESULT)ThemedBrush(g_ui.bgBrush, g_ui.bgFrom, A().ui.th.bg);
     }
     case WM_CTLCOLORBTN: {
       // corners of owner-drawn buttons erase with the parent background
-      return (LRESULT)g_ui.bgBrush;
+      return (LRESULT)ThemedBrush(g_ui.bgBrush, g_ui.bgFrom, A().ui.th.bg);
     }
     case WM_CTLCOLOREDIT: {
       HDC dc = (HDC)wParam;
       SetBkColor(dc, A().ui.th.surface);
       SetTextColor(dc, A().ui.th.text);
-      return (LRESULT)g_ui.surfaceBrush;
+      return (LRESULT)ThemedBrush(g_ui.surfaceBrush, g_ui.surfaceFrom, A().ui.th.surface);
     }
     case WM_CTLCOLORLISTBOX: {
       HDC dc = (HDC)wParam;
       SetBkColor(dc, A().ui.th.surface);
       SetTextColor(dc, A().ui.th.text);
-      return (LRESULT)g_ui.surfaceBrush;
+      return (LRESULT)ThemedBrush(g_ui.surfaceBrush, g_ui.surfaceFrom, A().ui.th.surface);
+    }
+
+    case WM_SETTINGCHANGE:
+      // theme/DPI may have been re-applied by the main window's handler: pick
+      // up the new fonts and metrics, repaint with live colors, re-tint frame
+      if (g_ui.u) {
+        Reposition();
+        RefreshFonts();
+        ApplyDwmFrame(hwnd);
+      }
+      return 0;
+
+    case WM_DPICHANGED: {
+      RECT* r = (RECT*)lParam;
+      SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
+                   SWP_NOZORDER | SWP_NOACTIVATE);
+      if (g_ui.u) {
+        Reposition();
+        RefreshFonts();
+      }
+      return 0;
     }
 
     case WM_CLOSE:
