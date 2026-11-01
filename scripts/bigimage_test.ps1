@@ -1,6 +1,8 @@
 ﻿$ErrorActionPreference = "Stop"
 # deterministic config: defaults (persist on, autoPaste off, monitor on)
 Remove-Item (Join-Path $env:LOCALAPPDATA 'ClipVault\config.json') -Force -ErrorAction SilentlyContinue
+$root = Split-Path -Parent $PSScriptRoot
+
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
 public class BI {
@@ -19,6 +21,8 @@ public class BI {
   public static IntPtr FindPreview() { P = IntPtr.Zero; EnumWindows(Cb2, IntPtr.Zero); return P; }
 }
 "@
+$root = Split-Path -Parent $PSScriptRoot
+
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
@@ -28,7 +32,7 @@ public class DPI { [DllImport("user32.dll")] public static extern bool SetProces
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-$p = Start-Process 'C:\Users\caner\.zcode\workspace\default\ClipVault.exe' -PassThru -WindowStyle Hidden
+$p = Start-Process "$root\ClipVault.exe" -PassThru -WindowStyle Hidden
 Start-Sleep -Milliseconds 1600
 
 # seed a FULL-DESKTOP-sized image (work area size)
@@ -61,7 +65,7 @@ $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.CopyFromScreen(0, 0, 0, 0, $bmp.Size)
 $g.Dispose()
-$bmp.Save('C:\Users\caner\.zcode\workspace\default\build\bigimage_hover.png', [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Save("$root\build\bigimage_hover.png", [System.Drawing.Imaging.ImageFormat]::Png)
 $bmp.Dispose()
 Write-Host "hover capture saved"
 Stop-Process -Id $p.Id -Force

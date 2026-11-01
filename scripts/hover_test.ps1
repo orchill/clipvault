@@ -1,6 +1,8 @@
 ﻿$ErrorActionPreference = "Stop"
 # deterministic config: defaults (persist on, autoPaste off, monitor on)
 Remove-Item (Join-Path $env:LOCALAPPDATA 'ClipVault\config.json') -Force -ErrorAction SilentlyContinue
+$root = Split-Path -Parent $PSScriptRoot
+
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
 public class HV {
@@ -19,10 +21,10 @@ public class HV {
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-$p = Start-Process 'C:\Users\caner\.zcode\workspace\default\ClipVault.exe' -PassThru -WindowStyle Hidden
+$p = Start-Process "$root\ClipVault.exe" -PassThru -WindowStyle Hidden
 Start-Sleep -Milliseconds 1600
 # seed an image entry (app is running -> it gets captured)
-& powershell -NoProfile -STA -ExecutionPolicy Bypass -File 'C:\Users\caner\.zcode\workspace\default\scripts\sta_image.ps1'
+& powershell -NoProfile -STA -ExecutionPolicy Bypass -File "$root\scripts\sta_image.ps1"
 Start-Sleep -Milliseconds 2500
 
 $hwnd = [HV]::Find()
@@ -43,7 +45,7 @@ $bmp = New-Object System.Drawing.Bitmap $capW, $capH
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object System.Drawing.Size ($capW), ($capH)))
 $g.Dispose()
-$bmp.Save('C:\Users\caner\.zcode\workspace\default\build\hover_test.png', [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Save("$root\build\hover_test.png", [System.Drawing.Imaging.ImageFormat]::Png)
 $bmp.Dispose()
 Write-Host "hover capture saved"
 Stop-Process -Id $p.Id -Force

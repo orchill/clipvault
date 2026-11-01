@@ -1,4 +1,6 @@
 ﻿$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
 public class RT {
@@ -29,7 +31,7 @@ $bmp = New-Object System.Drawing.Bitmap $w, $hh
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object System.Drawing.Size ($w), ($hh)))
 $g.Dispose()
-$bmp.Save('C:\Users\caner\.zcode\workspace\default\screenshots\settings.png', [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Save("$root\screenshots\settings.png", [System.Drawing.Imaging.ImageFormat]::Png)
 $bmp.Dispose()
 Write-Host "settings re-captured ($w x $hh)"
 [RT]::PostMessageW($settings, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null

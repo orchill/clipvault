@@ -1,4 +1,6 @@
 ﻿$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
 public class RS {
@@ -28,7 +30,7 @@ $data = Join-Path $env:LOCALAPPDATA "ClipVault"
 Remove-Item (Join-Path $data "items.json") -Force -ErrorAction SilentlyContinue
 Get-ChildItem (Join-Path $data "blobs") -File -ErrorAction SilentlyContinue | Remove-Item -Force
 
-$p = Start-Process 'C:\Users\caner\.zcode\workspace\default\ClipVault.exe' -PassThru -WindowStyle Hidden
+$p = Start-Process "$root\ClipVault.exe" -PassThru -WindowStyle Hidden
 Start-Sleep -Milliseconds 1600
 $popup = [RS]::Find("ClipVaultPopup")
 
@@ -43,7 +45,7 @@ Start-Sleep -Milliseconds 400
 Start-Sleep -Milliseconds 500
 
 # 2. demo image (worker encodes it off-thread)
-& powershell -NoProfile -STA -ExecutionPolicy Bypass -File 'C:\Users\caner\.zcode\workspace\default\scripts\sta_image.ps1'
+& powershell -NoProfile -STA -ExecutionPolicy Bypass -File "$root\scripts\sta_image.ps1"
 Start-Sleep -Milliseconds 2200
 
 # 3. emoji / fancy unicode row
@@ -69,7 +71,7 @@ $bmp = New-Object System.Drawing.Bitmap $w, $hh
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.CopyFromScreen($r.L, $r.T, 0, 0, (New-Object System.Drawing.Size ($w), ($hh)))
 $g.Dispose()
-$bmp.Save('C:\Users\caner\.zcode\workspace\default\screenshots\popup.png', [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Save("$root\screenshots\popup.png", [System.Drawing.Imaging.ImageFormat]::Png)
 $bmp.Dispose()
 Write-Host "popup re-captured"
 [RS]::PostMessageW($popup, 0x8003, [IntPtr]5, [IntPtr]::Zero) | Out-Null

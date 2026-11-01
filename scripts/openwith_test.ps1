@@ -1,6 +1,8 @@
 ﻿$ErrorActionPreference = "Stop"
 # deterministic config: defaults (persist on, autoPaste off, monitor on)
 Remove-Item (Join-Path $env:LOCALAPPDATA 'ClipVault\config.json') -Force -ErrorAction SilentlyContinue
+$root = Split-Path -Parent $PSScriptRoot
+
 Add-Type @"
 using System; using System.Runtime.InteropServices; using System.Text;
 public class OW {
@@ -37,7 +39,7 @@ function ClickAt([int]$x, [int]$y) {
   [OW]::mouse_event(2,0,0,0,[UIntPtr]::Zero); [OW]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
 }
 
-$p = Start-Process 'C:\Users\caner\.zcode\workspace\default\ClipVault.exe' -PassThru -WindowStyle Hidden
+$p = Start-Process "$root\ClipVault.exe" -PassThru -WindowStyle Hidden
 Start-Sleep -Milliseconds 1600
 # seed a fresh image entry (newest -> row 0)
 & powershell -NoProfile -STA -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'sta_image.ps1')
@@ -53,7 +55,7 @@ $cx = $r.L + [int](($r.R - $r.L) * 0.45); $cy = $r.T + 130
 [OW]::SetCursorPos($cx, $cy) | Out-Null; Start-Sleep -Milliseconds 300
 [OW]::mouse_event(8,0,0,0,[UIntPtr]::Zero); [OW]::mouse_event(16,0,0,0,[UIntPtr]::Zero)
 Start-Sleep -Milliseconds 700
-Shot 'C:\Users\caner\.zcode\workspace\default\build\menu_openwith.png'
+Shot "$root\build\menu_openwith.png"
 Write-Host "menu shot saved"
 
 # the menu appears near the cursor; "Open with..." is the 4th item (~3 items above it)
@@ -61,7 +63,7 @@ Write-Host "menu shot saved"
 $my = $cy + 78
 ClickAt ($cx + 60) $my
 Start-Sleep -Milliseconds 1200
-Shot 'C:\Users\caner\.zcode\workspace\default\build\openwith_dialog.png'
+Shot "$root\build\openwith_dialog.png"
 Write-Host "dialog shot saved"
 $dlg = [OW]::FindAnyDialog()
 Write-Host ("dialog found: " + $dlg + " | popup still visible: " + [OW]::IsWindowVisible($popup))
