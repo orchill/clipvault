@@ -64,9 +64,10 @@ static u64 TextHash(const wstring& text) {
 bool App::Init(HINSTANCE hInst) {
   DataDir();  // create directories
   g_taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
-  if (hIconApp) DestroyIcon(hIconApp);
-  hIconApp = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON,
-                               GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0);
+  RefreshAppIcon();
+  if (!hIconApp)  // drawing failed: fall back to the icon embedded in the exe
+    hIconApp = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                 GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0);
 
   if (!CreatePopupWindow(hInst)) return false;
 
@@ -130,7 +131,7 @@ void App::UpdateTray() {
     g_nid.uID = 1;
     g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     g_nid.uCallbackMessage = WM_APP_TRAY;
-    g_nid.hIcon = hIconApp;
+    g_nid.hIcon = hIconSmall ? hIconSmall : hIconApp;
     lstrcpynW(g_nid.szTip, L"ClipVault", ARRAYSIZE(g_nid.szTip));
     g_trayAdded = Shell_NotifyIconW(NIM_ADD, &g_nid) != 0;
     if (!g_trayAdded) {
@@ -143,6 +144,7 @@ void App::UpdateTray() {
     Shell_NotifyIconW(NIM_DELETE, &g_nid);
     g_trayAdded = false;
   } else if (g_trayAdded) {
+    g_nid.hIcon = hIconSmall ? hIconSmall : hIconApp;
     Shell_NotifyIconW(NIM_MODIFY, &g_nid);
   }
 }
@@ -500,6 +502,7 @@ void App::ApplySettingsChanged() {
   ReapplyHotkey();
   UpdateTray();
   ui.ApplyDpi(hwndMain, s.themeMode);
+  RefreshAppIcon();
   SendMessageW(hwndEdit, WM_SETFONT, (WPARAM)ui.hUi, TRUE);
   history.EnforceImageBudget((u64)s.maxImageMB << 20);
   PopupRebuild();  // recompute metrics + view

@@ -32,7 +32,9 @@ struct App {
 
   HWND hwndMain = nullptr;  // popup window (doubles as message/tray/hotkey window)
   HWND hwndEdit = nullptr;  // search edit (child)
-  HICON hIconApp = nullptr;
+  HICON hIconApp = nullptr;    // themed window/taskbar icon (big)
+  HICON hIconSmall = nullptr;  // themed tray / title-bar icon
+  void RefreshAppIcon();
 
   bool monitoring = true;  // false when paused
   bool hotkeyOk = true;    // last RegisterHotKey result (surfaced to the user)

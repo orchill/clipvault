@@ -39,7 +39,7 @@ namespace {
 using namespace draw;
 
 constexpr wchar_t kClass[] = L"ClipVaultSettings";
-constexpr wchar_t kVersionText[] = L"ClipVault 1.6.0";
+constexpr wchar_t kVersionText[] = L"ClipVault 1.6.1";
 
 // Layout tokens (DIP, 4 px grid)
 constexpr int kClientW = 440;
@@ -915,7 +915,7 @@ void OpenSettingsWindow() {
     wc.lpszClassName = kClass;
     wc.hbrBackground = nullptr;
     wc.hIcon = A().hIconApp;
-    wc.hIconSm = A().hIconApp;
+    wc.hIconSm = A().hIconSmall;
     RegisterClassExW(&wc);
     registered = true;
   }

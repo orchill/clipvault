@@ -28,6 +28,7 @@ add_executable(ClipVault WIN32
   src/popup.cpp
   src/settings_window.cpp
   src/tutorial.cpp
+  src/appicon.cpp
   src/winv.cpp
   resources/app.rc
 )
