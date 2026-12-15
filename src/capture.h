@@ -30,4 +30,7 @@ CaptureResult CaptureClipboard();
 
 // Process name owning the clipboard at capture time is stored in CaptureResult::srcApp.
 
+// Plain text of an RTF document (preview/search only; capped at 8192 chars).
+wstring RtfToText(const std::vector<u8>& rtf);
+
 }  // namespace cv

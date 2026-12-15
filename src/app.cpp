@@ -72,8 +72,12 @@ bool App::Init(HINSTANCE hInst) {
   if (!CreatePopupWindow(hInst)) return false;
 
   ImagingStart(hwndMain, WM_APP_IMAGE_READY);
-  storage.Load(history);
+  bool loaded = storage.Load(history);
   history.AutoClean(Settings::I().autoCleanDays);
+  // drop blobs nothing references: crash leftovers, temp files, and blobs of
+  // a non-persisted session. Skipped when items.json was just quarantined so
+  // the blobs it names stay recoverable.
+  if (loaded) history.SweepOrphanBlobs();
 
   ApplyMonitoring();
   ReapplyHotkey();
@@ -86,6 +90,10 @@ bool App::Init(HINSTANCE hInst) {
 void App::Shutdown() {
   ImagingStop();
   PersistNow();
+  // "Save history between restarts" off: nothing of this session may stay on
+  // disk. History is not reloaded, so every blob is now unreferenced.
+  if (!Settings::I().persist) history.ClearAll();
+  history.FreeThumbs();  // GDI+ objects must die before GdiplusShutdown
   if (g_trayAdded) {
     Shell_NotifyIconW(NIM_DELETE, &g_nid);
     g_trayAdded = false;
@@ -147,6 +155,18 @@ void App::ShowFirstRunBalloon() {
   lstrcpynW(nid.szInfo, body.c_str(), ARRAYSIZE(nid.szInfo));
   nid.dwInfoFlags = NIIF_INFO;
   Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
+bool App::CursorOverTrayIcon() const {
+  if (!g_trayAdded) return false;
+  NOTIFYICONIDENTIFIER id{};
+  id.cbSize = sizeof(id);
+  id.hWnd = g_nid.hWnd;
+  id.uID = g_nid.uID;
+  RECT rc;
+  POINT pt;
+  if (FAILED(Shell_NotifyIconGetRect(&id, &rc)) || !GetCursorPos(&pt)) return false;
+  return PtInRect(&rc, pt) != 0;
 }
 
 // ---------------------------------------------------------------- popup show/hide
@@ -221,8 +241,11 @@ void App::HidePopup(bool restoreFocus) {
 // ---------------------------------------------------------------- capture pipeline
 
 void App::OnClipboardUpdate() {
-  ALOG("update: selfWrite=%d monitoring=%d", (int)selfWrite, (int)monitoring);
-  if (selfWrite || !monitoring) return;
+  DWORD seq = GetClipboardSequenceNumber();
+  ALOG("update: seq=%lu selfSeq=%lu monitoring=%d", (unsigned long)seq, (unsigned long)selfSeq,
+       (int)monitoring);
+  if (!monitoring) return;
+  if (selfSeq && seq == selfSeq) return;  // our own write echoing back
   Settings& s = Settings::I();
 
   CaptureResult c = CaptureClipboard();
@@ -234,7 +257,8 @@ void App::OnClipboardUpdate() {
   u64 hash = 0;
   switch (c.type) {
     case ItemType::Image:
-      hash = !c.pngBytes.empty() ? Fnv64(c.pngBytes.data(), c.pngBytes.size()) : 0;
+      // image hashes come from decoded pixels on the worker thread; the
+      // sequence-number guard above covers image echoes
       break;
     case ItemType::Text:
       hash = TextHash(c.text);
@@ -248,7 +272,11 @@ void App::OnClipboardUpdate() {
       hash = TextHash(joined);
       break;
     }
-    default:  // Rtf / Html hashed from raw bytes below
+    case ItemType::Rtf:
+      hash = Fnv64(c.rtfBytes.data(), c.rtfBytes.size());
+      break;
+    case ItemType::Html:
+      hash = Fnv64(c.htmlBytes.data(), c.htmlBytes.size());
       break;
   }
   if (hash && hash == lastSelfHash && ts - lastSelfTs < 500) return;  // echo guard
@@ -276,6 +304,9 @@ void App::OnClipboardUpdate() {
   it.size = c.contentSize;
   it.hash = hash;
   it.text = c.text.substr(0, Item::kTextRamCap);
+  // never keep half of a surrogate pair at the cut
+  if (c.text.size() > Item::kTextRamCap && !it.text.empty() && IS_HIGH_SURROGATE(it.text.back()))
+    it.text.pop_back();
   it.textLower = ToLowerW(it.text);
 
   // large payloads go to content-addressed blob files; metadata stays small
@@ -293,11 +324,9 @@ void App::OnClipboardUpdate() {
       }
       break;
     case ItemType::Rtf:
-      it.hash = Fnv64(c.rtfBytes.data(), c.rtfBytes.size());
       it.blobFile = writeBlob(".rtf", c.rtfBytes.data(), c.rtfBytes.size());
       break;
     case ItemType::Html:
-      it.hash = Fnv64(c.htmlBytes.data(), c.htmlBytes.size());
       it.blobFile = writeBlob(".html", c.htmlBytes.data(), c.htmlBytes.size());
       break;
     case ItemType::Files:
@@ -338,12 +367,10 @@ void App::OnImageReady(void* result) {
       // leave thumbPending set when the blob failed to decode: the file is
       // gone/corrupt, so re-probing on every popup open would be wasted work
       ex->thumbPending = res->item.thumb == nullptr;
-      if (!ex->thumb && res->item.thumb) ex->thumb = res->item.thumb;
+      if (!ex->thumb && res->item.thumb) ex->thumb = std::move(res->item.thumb);
       PopupRefresh();
-    } else if (res->item.thumb) {
-      delete (Gdiplus::Bitmap*)res->item.thumb;
     }
-    return;
+    return;  // an unused thumbnail is freed with `res`
   }
   Settings& s = Settings::I();
   Item it = std::move(res->item);
@@ -358,16 +385,23 @@ void App::OnImageReady(void* result) {
 
 // ---------------------------------------------------------------- actions
 
-void App::RestoreAndPaste(Item* it) {
-  ALOG("RestoreAndPaste: id=%lld type=%d img=%s", (long long)it->id, (int)it->type, it->imgFile.c_str());
-  if (!it) return;
-  selfWrite = true;
-  bool ok = RestoreItemToClipboard(*it);
-  selfWrite = false;
+bool App::WriteToClipboard(const Item& it) {
+  // the owner must be a real window: SetClipboardData can fail after
+  // EmptyClipboard when the clipboard was opened with a NULL owner
+  bool ok = RestoreItemToClipboard(it, hwndMain);
   if (ok) {
-    lastSelfHash = it->hash;
+    selfSeq = GetClipboardSequenceNumber();
+    lastSelfHash = it.hash;
     lastSelfTs = NowMs();
-  } else {
+  }
+  return ok;
+}
+
+void App::RestoreAndPaste(Item* it) {
+  if (!it) return;
+  ALOG("RestoreAndPaste: id=%lld type=%d img=%s", (long long)it->id, (int)it->type, it->imgFile.c_str());
+  bool ok = WriteToClipboard(*it);
+  if (!ok) {
     // restoration failed (blob missing / clipboard locked): keep the popup
     // open — the unchanged clipboard is the feedback, and the user can retry
     return;
@@ -379,15 +413,7 @@ void App::RestoreAndPaste(Item* it) {
   }
 }
 
-void App::CopyAgain(const Item& it) {
-  selfWrite = true;
-  bool ok = RestoreItemToClipboard(it);
-  selfWrite = false;
-  if (ok) {
-    lastSelfHash = it.hash;
-    lastSelfTs = NowMs();
-  }
-}
+void App::CopyAgain(const Item& it) { WriteToClipboard(it); }
 
 void App::OnKey(KeyCmd cmd) {
   switch (cmd) {
@@ -455,6 +481,9 @@ bool App::ReapplyHotkey() {
 
 void App::ApplySettingsChanged() {
   Settings& s = Settings::I();
+  // persistence just turned off: remove the saved history file now (blobs
+  // stay until exit because this session still pastes from them)
+  if (!s.persist) PersistNow();
   ApplyMonitoring();
   ReapplyHotkey();
   UpdateTray();
@@ -576,7 +605,13 @@ LRESULT AppWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       return 0;
 
     case WM_APP_TRAY:
-      if (lParam == WM_LBUTTONUP || lParam == WM_LBUTTONDBLCLK) a.TogglePopup();
+      if (lParam == WM_LBUTTONUP || lParam == WM_LBUTTONDBLCLK) {
+        // pressing the tray icon while the popup is open deactivates (hides)
+        // it first; that click means "close", so don't reopen it here
+        bool justClosed = a.deactivatedByTrayAt && GetTickCount64() - a.deactivatedByTrayAt < 1000;
+        a.deactivatedByTrayAt = 0;
+        if (!(justClosed && !IsWindowVisible(a.hwndMain))) a.TogglePopup();
+      }
       else if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) ShowTrayMenu(hwnd);
       return 0;
 

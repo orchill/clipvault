@@ -38,7 +38,7 @@ bool Settings::Load() {
       L"version", L"hotkey",     L"autoPaste",    L"showTray",   L"startWithWindows",
       L"startInBackground", L"maxItems", L"persist", L"dupMode", L"autoCleanDays",
       L"maxImageMB", L"pauseMonitoring", L"clearOnExit", L"themeMode", L"compactRows",
-      L"firstRun", L"excludedApps"};
+      L"hoverPreview", L"firstRun", L"excludedApps"};
   extraFields = Json::Obj();
   for (auto& kv : j.o) {
     bool known = false;
@@ -49,8 +49,14 @@ bool Settings::Load() {
 
   const Json* hk = j.get(L"hotkey");
   if (hk && hk->t == Json::OBJ) {
-    hotkeyMods = (UINT)hk->asInt(L"mod", (i64)hotkeyMods);
-    hotkeyVk = (UINT)hk->asInt(L"vk", (i64)hotkeyVk);
+    i64 mods = hk->asInt(L"mod", (i64)hotkeyMods);
+    i64 vk = hk->asInt(L"vk", (i64)hotkeyVk);
+    // a valid combo needs a modifier and a real key; otherwise keep the default
+    const i64 kModMask = MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN;
+    if ((mods & kModMask) && !(mods & ~kModMask) && vk > 0 && vk < 0xFF) {
+      hotkeyMods = (UINT)mods;
+      hotkeyVk = (UINT)vk;
+    }
   }
   autoPaste = j.get(L"autoPaste") ? j.get(L"autoPaste")->asBool(autoPaste) : autoPaste;
   showTray = j.get(L"showTray") ? j.get(L"showTray")->asBool(showTray) : showTray;
@@ -62,14 +68,19 @@ bool Settings::Load() {
   if (maxItems < 5) maxItems = 5;
   if (maxItems > 500) maxItems = 500;
   persist = j.get(L"persist") ? j.get(L"persist")->asBool(persist) : persist;
-  dupMode = (int)j.asInt(L"dupMode", dupMode);
-  autoCleanDays = (int)j.asInt(L"autoCleanDays", autoCleanDays);
-  maxImageMB = (int)j.asInt(L"maxImageMB", maxImageMB);
+  // range-check everything a hand-edited config could break: an out-of-range
+  // value falls back to the default (enums) or is clamped (numbers)
+  auto inRange = [](i64 v, i64 lo, i64 hi, int def) { return v < lo || v > hi ? def : (int)v; };
+  auto clamp = [](i64 v, i64 lo, i64 hi) { return (int)(v < lo ? lo : v > hi ? hi : v); };
+  dupMode = inRange(j.asInt(L"dupMode", dupMode), 0, 2, (int)DupMode::MoveTop);
+  autoCleanDays = clamp(j.asInt(L"autoCleanDays", autoCleanDays), 0, 3650);
+  maxImageMB = clamp(j.asInt(L"maxImageMB", maxImageMB), 10, 64 * 1024);
   pauseMonitoring =
       j.get(L"pauseMonitoring") ? j.get(L"pauseMonitoring")->asBool(pauseMonitoring) : pauseMonitoring;
   clearOnExit = j.get(L"clearOnExit") ? j.get(L"clearOnExit")->asBool(clearOnExit) : clearOnExit;
-  themeMode = (int)j.asInt(L"themeMode", themeMode);
+  themeMode = inRange(j.asInt(L"themeMode", themeMode), 0, 2, (int)ThemeMode::Dark);
   compactRows = j.get(L"compactRows") ? j.get(L"compactRows")->asBool(compactRows) : compactRows;
+  hoverPreview = j.get(L"hoverPreview") ? j.get(L"hoverPreview")->asBool(hoverPreview) : hoverPreview;
   // Migration: an existing config without an explicit firstRun flag belongs
   // to an existing user — never replay the first-run balloon after an upgrade.
   if (const Json* fr = j.get(L"firstRun"))
@@ -105,6 +116,7 @@ bool Settings::Save() const {
   j.set(L"clearOnExit", Json::B(clearOnExit));
   j.set(L"themeMode", Json::I(themeMode));
   j.set(L"compactRows", Json::B(compactRows));
+  j.set(L"hoverPreview", Json::B(hoverPreview));
   j.set(L"firstRun", Json::B(firstRun));
   Json arr = Json::Arr();
   for (auto& e : excludedApps) arr.a.push_back(Json::S(e));
@@ -133,9 +145,24 @@ void Settings::ApplyRunKey() {
 
 wstring HotkeyToString(UINT mods, UINT vk) {
   wstring s;
-  wchar_t key[8] = {0};
-  if (GetKeyNameTextW(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) << 16, key, 8) <= 0 || !key[0])
-    swprintf(key, 8, L"%C", (wchar_t)vk);
+  wchar_t key[64] = {0};
+  // These keys share scan codes with numpad keys; without the extended-key bit
+  // GetKeyNameText returns the numpad name ("Num 8" instead of "Up").
+  bool extended = false;
+  switch (vk) {
+    case VK_INSERT: case VK_DELETE: case VK_HOME: case VK_END: case VK_PRIOR: case VK_NEXT:
+    case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN: case VK_DIVIDE: case VK_NUMLOCK:
+    case VK_RCONTROL: case VK_RMENU: case VK_LWIN: case VK_RWIN: case VK_APPS: case VK_SNAPSHOT:
+      extended = true;
+      break;
+  }
+  LONG lp = (LONG)(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) << 16) | (extended ? (1L << 24) : 0);
+  if (GetKeyNameTextW(lp, key, 64) <= 0 || !key[0]) {
+    if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z'))
+      swprintf(key, 64, L"%c", (wchar_t)vk);
+    else
+      swprintf(key, 64, L"Key 0x%02X", vk);
+  }
   if (mods & MOD_CONTROL) s += L"Ctrl+";
   if (mods & MOD_ALT) s += L"Alt+";
   if (mods & MOD_SHIFT) s += L"Shift+";

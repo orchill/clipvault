@@ -36,6 +36,10 @@ bool DibToBgra(const std::vector<u8>& header, const std::vector<u8>& bits, bool 
 // Generates a 96px thumbnail bitmap (caller owns the returned Bitmap*).
 void* MakeThumb(const std::vector<u8>& bgra, int w, int h, int boxPx, int dpi);
 
+// Content hash of decoded 32bpp BGRA pixels. Every capture path (PNG or DIB)
+// hashes images this way so the same picture always dedups to one entry.
+u64 PixelHash(const void* bgra, int w, int h, int stride);
+
 // Encoder CLSID lookup (PNG/JPEG).
 bool GetEncoderClsid(const wchar_t* mime, CLSID* out);
 

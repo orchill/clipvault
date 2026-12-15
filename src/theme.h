@@ -1,8 +1,10 @@
-// theme.h — Blocky Phosphor design system: palette, fonts and DPI-scaled metrics.
+// theme.h — design tokens: palette, fonts and DPI-scaled metrics.
 //
-// Design language: rectangular panels, sharp/minimal corners, thin consistent
-// 1px borders, monospaced technical metadata, muted green accents. The complete
-// palette lives here — no hardcoded colors in rendering code.
+// Follows the "AI for Designers" starter tokens (griffinwooldridge.com/guide):
+// one accent used only for primary actions and the current selection, borders
+// instead of shadows, 6 px control / 12 px card radius, a 4 px spacing grid,
+// two font weights (400/600), text never dimmer than `textDim` (4.5:1).
+// The complete palette lives here — no hardcoded colors in rendering code.
 #pragma once
 #include "util.h"
 
@@ -11,18 +13,16 @@ namespace cv {
 struct Theme {
   bool dark = true;
   COLORREF bg = 0;          // window background
-  COLORREF surface = 0;     // panels: search box, cards, buttons
-  COLORREF elevated = 0;    // raised panels / selected row fill
+  COLORREF surface = 0;     // panels: search box, header, buttons
+  COLORREF elevated = 0;    // raised panels
   COLORREF hover = 0;       // hovered row
   COLORREF sel = 0;         // selected row fill
   COLORREF stroke = 0;      // selected row border (accent)
   COLORREF text = 0;        // primary text
-  COLORREF textDim = 0;     // secondary text
-  COLORREF textMuted = 0;   // muted/hint text
-  COLORREF accent = 0;      // primary green accent
-  COLORREF accent2 = 0;     // secondary green (active chip fill, save button)
-  COLORREF chipText = 0;    // label color on accent fill (contrast)
-  COLORREF error = 0;       // destructive / error indicator
+  COLORREF textDim = 0;     // secondary text (the dimmest allowed for words)
+  COLORREF accent = 0;      // the one accent: primary actions + selection
+  COLORREF chipText = 0;    // label color on accent fill (accent-text)
+  COLORREF error = 0;       // destructive / error indicator (danger)
   COLORREF chipIdle = 0;    // idle filter chip fill
   COLORREF scrollbar = 0;   // scrollbar thumb
   COLORREF sep = 0;         // 1px borders and separators
@@ -32,20 +32,19 @@ struct Theme {
 struct UiCtx {
   int dpi = 96;
   Theme th;
-  HFONT hUi = nullptr;       // interface text (Segoe UI)
-  HFONT hUiBold = nullptr;
-  HFONT hUiSmall = nullptr;  // small interface text
-  HFONT hMono = nullptr;     // technical text: timestamps, metadata, labels (Consolas)
+  HFONT hUi = nullptr;       // body text: Segoe UI 15 px / 400
+  HFONT hUiBold = nullptr;   // 15 px / 600
+  HFONT hUiSmall = nullptr;  // metadata, labels, footer: 13 px / 400
   HFONT hIcon = nullptr;     // Segoe Fluent Icons / MDL2 glyphs
   int rowH = 0;              // px
-  int rowHImage = 0;
   int pad = 0;               // outer padding
   int searchH = 0;
   int chipsH = 0;
   int footerH = 0;
   int headerH = 0;           // app header strip
   int thumb = 0;             // thumbnail box px
-  int rad = 0;               // blocky corner radius (minimal, not zero: keeps AA clean)
+  int rad = 0;               // control radius (6 dip)
+  int radCard = 0;           // card / panel radius (12 dip)
   int width = 0;             // popup default width
   int height = 0;
 

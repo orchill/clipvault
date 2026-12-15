@@ -19,7 +19,7 @@ static bool AnotherInstanceRunning() {
   return false;
 }
 
-int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int nCmdShow) {
   if (AnotherInstanceRunning()) {
     // bring up the history popup of the running instance
     HWND other = FindWindowW(L"ClipVaultPopup", nullptr);
@@ -47,7 +47,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
     Settings::I().Save();
   }
 
-  bool background = nCmdShow == SW_HIDE || Settings::I().startInBackground;
+  // "/background" is what the Run key passes at login: never pop up then,
+  // whatever "Start minimized" says (that setting is for manual launches)
+  bool bgArg = cmdLine && wcsstr(ToLowerW(cmdLine).c_str(), L"/background") != nullptr;
+  bool background = bgArg || nCmdShow == SW_HIDE || Settings::I().startInBackground;
   if (!background) A().ShowPopup();
 
   MSG msg;

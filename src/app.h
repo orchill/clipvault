@@ -20,8 +20,8 @@ constexpr LPARAM OPENSETTINGS_MAGIC = 0x434C5631;
 
 constexpr int TIMER_PERSIST = 1;   // debounced metadata flush
 constexpr int TIMER_PASTE = 2;     // deferred Ctrl+V after focus restore
-constexpr int TIMER_CLEAN = 3;
-constexpr int TIMER_PREVIEW = 4;  // hover dwell before the large image preview shows     // periodic auto-cleanup (6h)
+constexpr int TIMER_CLEAN = 3;    // periodic auto-cleanup (6h)
+constexpr int TIMER_PREVIEW = 4;  // hover dwell before the large image preview shows
 constexpr int HOTKEY_ID = 1;
 
 enum class KeyCmd { Up, Down, PgUp, PgDn, Enter, Esc, Delete, Pin, Copy };
@@ -38,13 +38,17 @@ struct App {
   bool monitoring = true;  // false when paused
   bool hotkeyOk = true;    // last RegisterHotKey result (surfaced to the user)
   int persistRetries = 0;  // bounded retries after a failed items.json write
-  bool selfWrite = false;  // guard: ignore clipboard updates we caused
-  u64 lastSelfHash = 0;
+  // echo guard: clipboard sequence number right after our own write. The
+  // WM_CLIPBOARDUPDATE for that write arrives later, so a bool set around the
+  // write cannot catch it; the sequence number can.
+  DWORD selfSeq = 0;
+  u64 lastSelfHash = 0;  // secondary guard (e.g. another tool re-posting our write)
   u64 lastSelfTs = 0;
   i64 nextId = 1;
 
   HWND prevWindow = nullptr;  // focus restore targets
   HWND prevFocus = nullptr;
+  u64 deactivatedByTrayAt = 0;  // tick when a tray click deactivated (hid) the popup
   void* popup = nullptr;      // PopupState* (opaque, owned by popup.cpp)
 
   bool Init(HINSTANCE hInst);
@@ -60,6 +64,8 @@ struct App {
   void OnKey(KeyCmd cmd);
   void RestoreAndPaste(Item* it);   // set clipboard + close + optional Ctrl+V
   void CopyAgain(const Item& it);   // set clipboard only
+  bool WriteToClipboard(const Item& it);
+  bool CursorOverTrayIcon() const;
 
   void SchedulePersist();
   void PersistNow();

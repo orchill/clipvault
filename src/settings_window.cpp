@@ -13,9 +13,16 @@ namespace cv {
 namespace {
 
 constexpr wchar_t kClass[] = L"ClipVaultSettings";
-constexpr int kW = 460;        // default client width, DIP
-constexpr int kMinW = 440;     // minimum client width, DIP
-constexpr int kMargin = 16;    // outer margin / card inset, DIP
+// Layout tokens (DIP). Everything sits on the guide's 4 px grid.
+constexpr int kW = 480;        // default client width
+constexpr int kMinW = 460;     // minimum client width
+constexpr int kMargin = 16;    // outer margin / card inset
+constexpr int kLabelW = 168;   // label column width in "label + control" rows
+constexpr int kCtlX = kMargin + 16 + kLabelW + 8;  // control column x
+constexpr int kRow = 28;       // checkbox row pitch
+constexpr int kFieldRow = 32;  // label + combo row pitch
+constexpr int kCtlH = 28;      // combo height
+constexpr int kCheckH = 24;    // checkbox height
 
 enum CtrlId {
   ID_STARTWIN = 1000,
@@ -140,11 +147,11 @@ HWND AddCheck(HWND parent, int id, const wchar_t* label, int xd, int yd, int wd)
   UiCtx& u = *g_ui.u;
   HWND h = CreateWindowExW(0, L"BUTTON", label,
                            WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, u.S(xd),
-                           u.S(yd), u.S(wd), u.S(24), parent, (HMENU)(INT_PTR)id, nullptr,
+                           u.S(yd), u.S(wd), u.S(kCheckH), parent, (HMENU)(INT_PTR)id, nullptr,
                            nullptr);
   SendMessageW(h, WM_SETFONT, (WPARAM)u.hUi, TRUE);
   SetCtrlTheme(h);
-  RegisterLaid(h, xd, yd, wd, 24, A_LEFT);
+  RegisterLaid(h, xd, yd, wd, kCheckH, A_LEFT);
   return h;
 }
 
@@ -165,7 +172,7 @@ HWND AddCombo(HWND parent, int id, int xd, int yd, int wd) {
                            (HMENU)(INT_PTR)id, nullptr, nullptr);
   SendMessageW(h, WM_SETFONT, (WPARAM)u.hUi, TRUE);
   SetCtrlTheme(h, L"DarkMode_CFD");
-  RegisterLaid(h, xd, yd, wd, 24, A_LEFT);
+  RegisterLaid(h, xd, yd, wd, kCtlH, A_LEFT);
   return h;
 }
 
@@ -210,7 +217,7 @@ void PaintButton(HWND hwnd, DRAWITEMSTRUCT* dis) {
     auto p = std::make_unique<Gdiplus::GraphicsPath>();
     int x = rc.left + inset, y = rc.top + inset;
     int w = rc.right - rc.left - inset * 2, h = rc.bottom - rc.top - inset * 2;
-    int r = u.rad;  // blocky: minimal radius
+    int r = u.rad;  // control radius (6)
     int d = r * 2;
     if (d > w) d = w;
     if (d > h) d = h;
@@ -230,25 +237,30 @@ void PaintButton(HWND hwnd, DRAWITEMSTRUCT* dis) {
     border = g_ui.capturing ? t.accent : t.sep;
     txt = g_ui.capturing ? t.accent : t.text;
   } else if (id == ID_SAVE) {
-    fill = pressed ? Mix(t.accent2, t.bg, 30) : t.accent2;
+    fill = pressed ? Mix(t.accent, t.bg, 30) : t.accent;  // the one filled primary
     border = fill;
     txt = t.chipText;
   } else if (id == ID_CLEARALL || id == ID_CLEARUNPIN) {
     fill = pressed ? t.hover : t.surface;
     border = t.sep;
-    txt = t.textDim;
+    txt = id == ID_CLEARALL ? t.error : t.text;  // danger variant for the destructive one
   } else {
     fill = pressed ? t.hover : t.surface;
     border = t.sep;
     txt = t.text;
   }
 
+  // keyboard focus gets the guide's 2 px accent ring (never removed)
+  bool focused = (dis->itemState & ODS_FOCUS) != 0 && !hotkey && id != ID_SAVE;
+  if (focused) border = t.accent;
   auto p = path(0);
   Gdiplus::SolidBrush b(Gdiplus::Color(GetRValue(fill), GetGValue(fill), GetBValue(fill)));
   g.FillPath(&b, p.get());
+  bool ring = (hotkey && g_ui.capturing) || focused;
+  auto pb = path(ring ? 1 : 0);
   Gdiplus::Pen pen(Gdiplus::Color(GetRValue(border), GetGValue(border), GetBValue(border)),
-                   hotkey && g_ui.capturing ? 2.0f : 1.0f);
-  g.DrawPath(&pen, p.get());
+                   ring ? 2.0f : 1.0f);
+  g.DrawPath(&pen, pb.get());
 
   SetBkMode(dc, TRANSPARENT);
   SetTextColor(dc, txt);
@@ -324,6 +336,19 @@ void LoadValues() {
 
 void SaveValues() {
   Settings& s = Settings::I();
+  // A new shortcut another program already owns would leave the user with no
+  // working shortcut at all: refuse to save until it is changed or reverted.
+  bool newCombo = g_pending.hotkeyChanged &&
+                  (g_pending.mods != s.hotkeyMods || g_pending.vk != s.hotkeyVk);
+  if (newCombo) UpdateHotkeyStatus();  // re-probe: the other app may have exited
+  if (newCombo && g_ui.hotkeyConflict) {
+    MessageBoxW(g_ui.hwnd,
+                L"The shortcut you picked is already used by another program, so it "
+                L"would not work.\n\nClick the shortcut box and press a different "
+                L"combination, or press Esc there to keep the current one.",
+                L"ClipVault", MB_OK | MB_ICONWARNING);
+    return;
+  }
   auto chk = [&](int id) { return IsDlgButtonChecked(g_ui.hwnd, id) == BST_CHECKED; };
   s.startWithWindows = chk(ID_STARTWIN);
   s.startInBackground = chk(ID_STARTBG);
@@ -379,7 +404,14 @@ void SaveValues() {
 
 LRESULT CALLBACK HotkeyBtnProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
   switch (m) {
-    case WM_KEYDOWN: {
+    case WM_SYSCHAR:  // Alt+key: no menu here, so DefWindowProc would only beep
+      if (g_ui.capturing || (GetKeyState(VK_MENU) & 0x8000)) return 0;
+      break;
+    case WM_SYSKEYUP:  // releasing Alt after a capture must not enter menu mode
+      if (w == VK_MENU || w == VK_F10) return 0;
+      break;
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN: {  // Alt combinations arrive as WM_SYSKEYDOWN
       if (!g_ui.capturing) break;
       UINT vk = (UINT)w;
       if (vk == VK_ESCAPE) {
@@ -430,7 +462,7 @@ LRESULT CALLBACK HotkeyBtnProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWO
 
 // ---------------- window proc ----------------
 
-// Title bar: dark/light flag plus Phosphor caption, text and border colors.
+// Title bar: dark/light flag plus themed caption, text and border colors.
 // The color attributes (34/35/36) are Windows 11; older systems reject them
 // harmlessly and keep the standard caption.
 void ApplyDwmFrame(HWND hwnd) {
@@ -461,121 +493,121 @@ LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
       g_sections.clear();
       g_laid.clear();
-      int y = 14;
+      int y = 16;
 
       auto beginSection = [&](const wchar_t* title) {
         g_sections.push_back({title, y, 0});
-        y += 30;
+        y += 32;  // 8 padding + 20 title + 4 gap
       };
       auto endSection = [&] {
         y += 8;
         g_sections.back().bottom = y;
-        y += 14;
+        y += 12;  // gap between cards
       };
+      const int kPad = kMargin + 16;  // card content x
+      const int kFullW = kW - 2 * kPad;
 
       // ---- General ----
-      beginSection(L"GENERAL");
-      AddCheck(hwnd, ID_STARTWIN, L"Start with Windows", kMargin + 16, y, kW - 64); y += 27;
-      AddCheck(hwnd, ID_STARTBG, L"Start minimized (background only)", kMargin + 16, y, kW - 64); y += 27;
-      AddCheck(hwnd, ID_TRAY, L"Show system tray icon", kMargin + 16, y, kW - 64); y += 27;
-      AddLabel(hwnd, L"Global shortcut:", kMargin + 16, y + 5, 120, 20, false);
-      g_ui.hotkeyBtn = AddButton(hwnd, ID_HOTKEY, L"", kMargin + 150, y, 150, 30, A_LEFT);
+      beginSection(L"General");
+      AddCheck(hwnd, ID_STARTWIN, L"Start with Windows", kPad, y, kFullW); y += kRow;
+      AddCheck(hwnd, ID_STARTBG, L"Start minimized (background only)", kPad, y, kFullW); y += kRow;
+      AddCheck(hwnd, ID_TRAY, L"Show system tray icon", kPad, y, kFullW); y += kRow;
+      AddCheck(hwnd, ID_AUTOPASTE, L"Paste immediately on selection (Ctrl+V)", kPad, y,
+               kFullW); y += kRow;
+      AddLabel(hwnd, L"Global shortcut", kPad, y + 6, kLabelW, 20, false);
+      g_ui.hotkeyBtn = AddButton(hwnd, ID_HOTKEY, L"", kCtlX, y, 176, 32, A_LEFT);
       SetWindowSubclass(g_ui.hotkeyBtn, HotkeyBtnProc, 1, 0);
-      g_ui.statusLabel = AddLabel(hwnd, L"", kMargin + 16, y + 31, kW - 64, 18, false);
-      AddCheck(hwnd, ID_AUTOPASTE, L"Paste immediately on selection (Ctrl+V)", kMargin + 16,
-               y + 36, kW - 64);
-      y += 64;
+      y += 36;
+      g_ui.statusLabel = AddLabel(hwnd, L"", kPad, y, kFullW, 20, false);
+      y += 20;
       endSection();
 
       // ---- Appearance ----
-      beginSection(L"APPEARANCE");
-      AddLabel(hwnd, L"Theme:", kMargin + 16, y + 5, 190, 20, false);
-      HWND cb = AddCombo(hwnd, ID_THEME, kMargin + 210, y, 150);
+      beginSection(L"Appearance");
+      AddLabel(hwnd, L"Theme", kPad, y + 4, kLabelW, 20, false);
+      HWND cb = AddCombo(hwnd, ID_THEME, kCtlX, y, 160);
       AddComboItem(cb, L"System");
-      AddComboItem(cb, L"Phosphor Dark (default)");
-      AddComboItem(cb, L"Phosphor Light");
-      y += 30;
-      AddCheck(hwnd, ID_COMPACT, L"Compact item spacing", kMargin + 16, y, kW - 64); y += 27;
-      AddCheck(hwnd, ID_HOVERPREVIEW, L"Large preview when hovering images", kMargin + 16, y,
-               kW - 64); y += 27;
+      AddComboItem(cb, L"Dark (default)");
+      AddComboItem(cb, L"Light");
+      y += kFieldRow;
+      AddCheck(hwnd, ID_COMPACT, L"Compact item spacing", kPad, y, kFullW); y += kRow;
+      AddCheck(hwnd, ID_HOVERPREVIEW, L"Large preview when hovering images", kPad, y,
+               kFullW); y += kRow;
       endSection();
 
       // ---- History & storage ----
-      beginSection(L"HISTORY && STORAGE");
-      AddLabel(hwnd, L"Maximum entries:", kMargin + 16, y + 5, 120, 20, false);
-      cb = AddCombo(hwnd, ID_MAXITEMS, kMargin + 150, y, 150);
+      beginSection(L"History && storage");
+      AddLabel(hwnd, L"Maximum entries", kPad, y + 4, kLabelW, 20, false);
+      cb = AddCombo(hwnd, ID_MAXITEMS, kCtlX, y, 160);
       AddComboItem(cb, L"25 (default)");
       AddComboItem(cb, L"50");
       AddComboItem(cb, L"100");
       AddComboItem(cb, L"200");
       AddComboItem(cb, L"500");
-      y += 30;
-      AddLabel(hwnd, L"Image storage budget:", kMargin + 16, y + 5, 120, 20, false);
-      cb = AddCombo(hwnd, ID_IMAGEBUDGET, kMargin + 150, y, 150);
+      y += kFieldRow;
+      AddLabel(hwnd, L"Image storage budget", kPad, y + 4, kLabelW, 20, false);
+      cb = AddCombo(hwnd, ID_IMAGEBUDGET, kCtlX, y, 160);
       AddComboItem(cb, L"100 MB");
       AddComboItem(cb, L"200 MB (default)");
       AddComboItem(cb, L"500 MB");
       AddComboItem(cb, L"1 GB");
-      y += 30;
-      AddCheck(hwnd, ID_PERSIST, L"Save clipboard history between restarts", kMargin + 16, y,
-               kW - 64); y += 27;
-      AddLabel(hwnd, L"Duplicate copies:", kMargin + 16, y + 5, 120, 20, false);
-      cb = AddCombo(hwnd, ID_DUP, kMargin + 150, y, 240);
-      AddComboItem(cb, L"Move existing to newest position");
+      y += kFieldRow;
+      AddCheck(hwnd, ID_PERSIST, L"Save clipboard history between restarts", kPad, y,
+               kFullW); y += kRow;
+      AddLabel(hwnd, L"Duplicate copies", kPad, y + 4, kLabelW, 20, false);
+      cb = AddCombo(hwnd, ID_DUP, kCtlX, y, kW - kCtlX - kPad);
+      AddComboItem(cb, L"Move existing to top");
       AddComboItem(cb, L"Keep existing in place");
       AddComboItem(cb, L"Allow duplicates");
-      y += 30;
-      AddLabel(hwnd, L"Automatic cleanup:", kMargin + 16, y + 5, 120, 20, false);
-      cb = AddCombo(hwnd, ID_AUTOCLEAN, kMargin + 150, y, 240);
+      y += kFieldRow;
+      AddLabel(hwnd, L"Automatic cleanup", kPad, y + 4, kLabelW, 20, false);
+      cb = AddCombo(hwnd, ID_AUTOCLEAN, kCtlX, y, kW - kCtlX - kPad);
       AddComboItem(cb, L"Never");
       AddComboItem(cb, L"After 1 day");
       AddComboItem(cb, L"After 3 days");
       AddComboItem(cb, L"After 7 days");
       AddComboItem(cb, L"After 30 days");
-      y += 32;
-      AddButton(hwnd, ID_CLEARUNPIN, L"Clear unpinned", kMargin + 16, y, 118, 28, A_LEFT);
-      AddButton(hwnd, ID_CLEARALL, L"Clear all", kMargin + 144, y, 94, 28, A_LEFT);
+      y += kFieldRow + 2;
+      AddButton(hwnd, ID_CLEARUNPIN, L"Clear unpinned", kPad, y, 128, 32, A_LEFT);
+      AddButton(hwnd, ID_CLEARALL, L"Clear all", kPad + 136, y, 104, 32, A_LEFT);
       y += 36;
       endSection();
 
       // ---- Privacy ----
-      beginSection(L"PRIVACY");
-      AddCheck(hwnd, ID_PAUSE, L"Pause clipboard monitoring", kMargin + 16, y, kW - 64); y += 27;
-      AddCheck(hwnd, ID_CLEAREXIT, L"Clear history on application exit", kMargin + 16, y,
-               kW - 64); y += 27;
+      beginSection(L"Privacy");
+      AddCheck(hwnd, ID_PAUSE, L"Pause clipboard monitoring", kPad, y, kFullW); y += kRow;
+      AddCheck(hwnd, ID_CLEAREXIT, L"Clear history on application exit", kPad, y,
+               kFullW); y += kRow;
       // two-line label: full height reserved so nothing overlaps the edit below
-      AddLabel(hwnd, L"Excluded apps — one process name per line. Nothing copied from these "
-                     L"is recorded (e.g. keepass.exe):",
-               kMargin + 16, y, kW - 64, 36, false);
-      y += 40;
+      AddLabel(hwnd, L"Excluded apps \x2014 one process name per line. Nothing copied from "
+                     L"these is recorded (e.g. keepass.exe):",
+               kPad, y + 2, kFullW, 40, false);
+      y += 44;
       HWND ex = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
                                     ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
-                                u.S(kMargin + 16), u.S(y), u.S(kW - kMargin * 2 - 32), u.S(56),
+                                u.S(kPad), u.S(y), u.S(kFullW), u.S(56),
                                 hwnd, (HMENU)(INT_PTR)ID_EXCLUDE, nullptr, nullptr);
       SendMessageW(ex, WM_SETFONT, (WPARAM)u.hUi, TRUE);
       SetCtrlTheme(ex, L"DarkMode_CFD");
-      RegisterLaid(ex, kMargin + 16, y, kW - kMargin * 2 - 32, 56, A_STRETCH);
-      y += 64;
+      RegisterLaid(ex, kPad, y, kFullW, 56, A_STRETCH);
+      y += 60;
       endSection();
 
       // ---- About ----
-      beginSection(L"ABOUT");
-      AddLabel(hwnd, L"ClipVault 1.0", kMargin + 16, y, kW - 64, 18, true);
-      y += 20;
-      AddLabel(hwnd, L"A lightweight native Windows clipboard manager.", kMargin + 16, y,
-               kW - 64, 18, false);
-      y += 18;
-      AddLabel(hwnd, L"github.com/orchill/clipvault \xB7 MIT License", kMargin + 16, y,
-               kW - 64, 18, false);
-      y += 22;
+      beginSection(L"About");
+      AddLabel(hwnd, L"ClipVault 1.4.0 \x2014 a lightweight native Windows clipboard manager",
+               kPad, y, kFullW, 20, true);
+      y += 24;
+      AddLabel(hwnd, L"github.com/orchill/clipvault \xB7 MIT License", kPad, y,
+               kFullW, 20, false);
+      y += 24;
       endSection();
 
       // ---- action row (bottom anchored) ----
-      y += 8;
-      g_contentH = y + 44;
-      AddButton(hwnd, ID_SAVE, L"Save", 116, 44, 90, 32, A_BOTTOM_R);
-      AddButton(hwnd, ID_CANCEL, L"Cancel", 16, 44, 90, 32, A_BOTTOM_R);
+      g_contentH = y + 52;
+      AddButton(hwnd, ID_SAVE, L"Save", 128, 44, 104, 32, A_BOTTOM_R);
+      AddButton(hwnd, ID_CANCEL, L"Cancel", 16, 44, 104, 32, A_BOTTOM_R);
 
       RECT wr{0, 0, u.S(kW), u.S(g_contentH)};
       AdjustWindowRectEx(&wr,
@@ -628,7 +660,7 @@ LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         int x = u.S(kMargin);
         int w = rc.right - 2 * u.S(kMargin);
         int y0 = u.S(sec.top), h = u.S(sec.bottom - sec.top);
-        int r = u.rad;  // blocky: minimal radius
+        int r = u.radCard;  // cards use the 12 radius
         int d = r * 2;
         if (d > w) d = w;
         if (d > h) d = h;
@@ -641,9 +673,9 @@ LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         Gdiplus::Pen pen(Gdiplus::Color(GetRValue(t.sep), GetGValue(t.sep), GetBValue(t.sep)));
         g.DrawPath(&pen, path.get());
-        HFONT old = (HFONT)SelectObject(dc, u.hMono);  // technical section labels
-        SetTextColor(dc, t.accent);
-        RECT rcH = {x + u.S(14), y0 + u.S(7), x + w, y0 + u.S(27)};
+        HFONT old = (HFONT)SelectObject(dc, u.hUiBold);  // section titles: semibold text
+        SetTextColor(dc, t.text);
+        RECT rcH = {x + u.S(16), y0 + u.S(8), x + w, y0 + u.S(28)};
         DrawTextW(dc, sec.title, -1, &rcH, DT_LEFT | DT_SINGLELINE);
         SelectObject(dc, old);
       }

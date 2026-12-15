@@ -117,7 +117,7 @@ custom-painted virtual list (only visible rows are drawn, clipped to the list ar
 partial row never bleeds into the footer), overlay scrollbar, rectangular type filter chips
 (All/Text/Images/Pinned), pinned section separator, search box (native EDIT control → free
 IME/CJK support) with a clear button, compact app header (name, monitoring status, settings,
-close), mono footer (shortcut hint + `visible/total` counter), keyboard model
+close), footer (shortcut hint + `visible/total` counter), keyboard model
 (↑/↓/Enter/Del/Ctrl+P/Esc), row hover actions (pin/delete), context menu, tray icon.
 **Why not WinUI/WPF/Electron:** see §1 — this keeps idle RAM at a few MB and idle GPU/CPU
 at zero, which is the point of the app.
@@ -129,29 +129,40 @@ restores focus to the previous window and (optionally) sends Ctrl+V. If restorat
 (missing blob / locked clipboard) the popup stays open and the clipboard is left untouched —
 no auto-paste of stale data.
 
-## 8a. Blocky Phosphor design system
+## 8a. Design system
 
 The visual identity lives in `theme.h`/`theme.cpp` — the complete palette is centralized
-there; rendering code never hardcodes colors:
+there; rendering code never hardcodes colors. It follows the starter tokens from
+<https://griffinwooldridge.com/guide> (v1.0), adapted to a native Win32 app:
 
-- **Geometry:** rectangular panels, minimal corner radius (`rad = 2 DIP`), consistent 1 px
-  borders, grid-aligned spacing, solid 3 px left accent bar on the selected row.
-- **Typography (two complementary styles):** Segoe UI 9 pt for clipboard content, settings
-  text and buttons; **Consolas 8 pt (monospace)** for timestamps, metadata lines, type
-  labels, section headers, status indicators and the footer hint.
-- **Phosphor Dark (default):** bg `#111412`, surface `#181D19`, elevated `#202720`, hover
-  `#252F27`, accent `#8BCF9B`, secondary accent `#5FAD78`, text `#E5EAE5` / `#98A49A` /
-  `#69756C`, border `#2B342D`, error `#D87575`.
-- **Phosphor Light:** bg `#F3F5F1`, surface `#FFFFFF`, elevated `#E9EEE8`, hover `#DDE7DB`,
-  accent `#397D50`, secondary accent `#2F6B44` (deeper: white chip/button labels reach
-  6.4:1), text `#202820` / `#566259` / `#66726A`, border `#CFD9CE`, error `#B74747`.
-  Light-theme foregrounds are tuned for >=4.5:1 contrast on their backgrounds
-  (enforced by `test_core` WCAG assertions; focused rows draw meta text in the
-  stronger secondary color so hover/selection fills keep compliant contrast).
-- **Themes:** Dark is the first-launch default; System mode follows the OS apps-theme
+- **Principles:** one accent, used only for primary actions and the current selection;
+  borders instead of shadows; no gradients, glow or entrance animation; no cards inside
+  cards; color is never the only signal (status is words: "Live" / "Paused").
+- **Geometry:** radius 6 DIP for controls (`UiCtx::rad`), 12 DIP for cards/panels
+  (`radCard`); everything else sits on a 4 DIP grid (rows 52/64, header 44, search 40,
+  chips/footer 32, padding 12, popup 440 x 560).
+- **Typography:** one family, Segoe UI (Inter is not installed on Windows; embedding it would
+  add ~300 KB), two weights only (400 / 600): 15 px body (`hUi`, `hUiBold`) and 13 px
+  metadata (`hUiSmall`) — the guide's `text-sm` / `text-xs`. Icons: Segoe Fluent Icons /
+  MDL2 Assets. No monospace.
+- **Dark:** bg `#0F1216`, surface `#171B21`, text `#E8EBEF`, text-dim `#9AA4B0`, border
+  `#262C34`, accent `#3B9BE6` with accent-text `#0B1420`, danger `#F07178` (the guide gives
+  no dark danger; this passes 4.5:1).
+- **Light:** bg `#FFFFFF`, surface `#F6F7F8`, text `#111418`, text-dim `#5C6570`, border
+  `#E1E4E8`, danger `#C62828`, accent-text `#FFFFFF`. **Deviation:** accent is `#0B6CB5`, not
+  the guide's `#0D7FD0`, which is only 4.2:1 on white (3.9:1 on the surface) and so fails
+  the guide's own 4.5:1 rule for labels.
+- **Derived roles** (not in the guide): hover (`#1D232B` / `#EDEFF2`), selected fill (the
+  surface tinted toward the accent: `#1F2A38` / `#E6F0F9`), scrollbar thumb.
+- **Contrast:** text, text-dim, accent, danger and placeholder are all >= 4.5:1 on the
+  background, surface, hover and selected fills, in both themes (`testThemeContrast`).
+  The dimmest text is `textDim`; there is no separate "muted" color.
+- **Focus:** the search field (always focused while the popup is open), the selected row
+  and keyboard-focused buttons draw a 2 px accent ring.
+- **Themes:** System / Dark (first-launch default) / Light. System follows the OS apps-theme
   toggle; switching is immediate (`UiCtx::ApplyDpi` rebuilds fonts+palette; WM_SETTINGCHANGE
   "ImmersiveColorSet" and WM_DPICHANGED propagate to every window, no restart).
-- **Density:** compact (default, 44 DIP rows) and comfortable (56 DIP) via the Compact
+- **Density:** compact (default, 52 DIP rows) and comfortable (64 DIP) via the Compact
   setting.
 
 ## 8b. Environment hooks
@@ -161,7 +172,7 @@ there; rendering code never hardcodes colors:
   only; clipboard content is never logged).
 
 **Branding:** the app icon (exe/tray/title bars) is generated by `tools/gen_icon.cpp` in the
-Blocky Phosphor language and written to `resources/app.ico`. The CMake `icon_touch` stamp
+design-guide palette and written to `resources/app.ico`. The CMake `icon_touch` stamp
 target forces a resource recompile whenever the icon changes (the Ninja RC step tracks no
 windres include deps). The settings window tints its DWM caption/border/text with the active
 theme (Windows 11; standard caption on Windows 10).
@@ -175,7 +186,7 @@ theme (Windows 11; standard caption on Windows 10).
   on every save. Nothing in a user's config is silently dropped.
 * A config file without an explicit `firstRun` key belongs to an existing user: the
   first-run balloon does not replay after an upgrade.
-* Keys absent from an old config fall back to current defaults (Phosphor Dark, compact rows)
+* Keys absent from an old config fall back to current defaults (Dark theme, compact rows)
   — that is a design default, not a lost setting.
 * A malformed or unparsable config is ignored (defaults apply); the file itself is not
   deleted or rewritten until the user saves settings.

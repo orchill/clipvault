@@ -43,12 +43,16 @@ static bool ParseItem(const Json& j, Item& it) {
   return it.id != 0 && it.hash != 0;
 }
 
-void Storage::Load(History& hist) {
+bool Storage::Load(History& hist) {
   Settings& s = Settings::I();
-  if (!s.persist) return;  // persistence disabled -> RAM-only session
+  if (!s.persist) {
+    // RAM-only session: a history file from an earlier session must not linger
+    DeleteFileQuiet(ItemsPath());
+    return true;
+  }
 
   std::vector<u8> raw;
-  if (!ReadAllBytes(ItemsPath(), raw) || raw.empty()) return;
+  if (!ReadAllBytes(ItemsPath(), raw) || raw.empty()) return true;
 
   // tolerate a UTF-8 BOM (e.g. files edited in Notepad)
   const char* jdata = (const char*)raw.data();
@@ -62,13 +66,13 @@ void Storage::Load(History& hist) {
     // quarantine corrupt file, start fresh (spec: handle corruption gracefully)
     wstring dead = ItemsPath() + L".corrupt." + std::to_wstring(GetTickCount64());
     MoveFileExW(ItemsPath().c_str(), dead.c_str(), MOVEFILE_REPLACE_EXISTING);
-    return;
+    return false;
   }
   if (root.get(L"version") && root.get(L"version")->asInt(0) != 1) {
     // unknown schema: quarantine like corruption rather than mis-parsing
     wstring deadv = ItemsPath() + L".unknown." + std::to_wstring(GetTickCount64());
     MoveFileExW(ItemsPath().c_str(), deadv.c_str(), MOVEFILE_REPLACE_EXISTING);
-    return;
+    return false;
   }
 
   std::vector<Item> loaded;
@@ -89,11 +93,16 @@ void Storage::Load(History& hist) {
     }
   }
   hist.AdoptLoaded(std::move(loaded));
+  return true;
 }
 
 bool Storage::Save(History& hist) {
   Settings& s = Settings::I();
-  if (!s.persist) return true;  // nothing to write (disk economy)
+  if (!s.persist) {
+    // nothing may be kept between restarts: remove any earlier history file
+    DeleteFileQuiet(ItemsPath());
+    return !FileExistsW(ItemsPath());
+  }
 
   Json root = Json::Obj();
   root.set(L"version", Json::I(1));

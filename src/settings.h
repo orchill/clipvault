@@ -29,7 +29,7 @@ struct Settings {
   std::vector<wstring> excludedApps;  // lower-case exe names, e.g. "keepass.exe"
 
   // Appearance
-  int themeMode = (int)ThemeMode::Dark;  // Phosphor Dark is the default theme
+  int themeMode = (int)ThemeMode::Dark;  // Dark is the default theme
   bool compactRows = true;               // reasonably compact interface by default
   bool hoverPreview = true;  // large image preview on hover (v2)
 

@@ -34,12 +34,13 @@ wstring ToLowerW(const wstring& s) {
 }
 
 // ---------------- hashing ----------------
-u64 Fnv64(const void* data, size_t len) {
+u64 Fnv64Continue(u64 h, const void* data, size_t len) {
   const u8* p = (const u8*)data;
-  u64 h = 0xcbf29ce484222325ULL;
   for (size_t k = 0; k < len; k++) { h ^= p[k]; h *= 0x100000001b3ULL; }
   return h;
 }
+
+u64 Fnv64(const void* data, size_t len) { return Fnv64Continue(0xcbf29ce484222325ULL, data, len); }
 
 string HashToHex(u64 h) {
   char buf[32];

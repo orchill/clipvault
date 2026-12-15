@@ -6,6 +6,8 @@ namespace cv {
 
 // Writes all captured formats (text+RTF / text+HTML / DIBV5+DIB+PNG / HDROP).
 // Returns false when the clipboard is locked or the payload is unavailable.
-bool RestoreItemToClipboard(const Item& it);
+// `owner` should be a window of this process: with a NULL owner,
+// SetClipboardData can fail after EmptyClipboard.
+bool RestoreItemToClipboard(const Item& it, HWND owner = nullptr);
 
 }  // namespace cv

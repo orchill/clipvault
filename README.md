@@ -18,7 +18,7 @@ A lightweight, **native Windows clipboard manager**. ClipVault sits in your syst
 - **Pin** the entries you use often — pinned items never age out
 - **Duplicate handling** — copying the same thing again moves it to the top
 - **Large image preview** on hover, with *Open in Photos* / *Open with…* / *Open file location*
-- **Blocky Phosphor interface** — Phosphor Dark (default) and Phosphor Light, compact or comfortable spacing, immediate theme switching
+- **Clean, accessible interface** — Dark (default), Light or follow-Windows themes, 4.5:1 text contrast, compact or comfortable spacing, immediate theme switching
 - **System tray** integration: open, pause monitoring, clear history, start with Windows
 
 ## Privacy

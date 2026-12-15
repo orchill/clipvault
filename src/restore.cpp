@@ -156,7 +156,7 @@ wstring LoadFullText(const Item& it) {
 
 }  // namespace
 
-bool RestoreItemToClipboard(const Item& it) {
+bool RestoreItemToClipboard(const Item& it, HWND owner) {
   if (it.type == ItemType::Image) {
     // Build and validate the whole image payload BEFORE opening the
     // clipboard: a missing or corrupt blob must fail without clearing the
@@ -166,7 +166,7 @@ bool RestoreItemToClipboard(const Item& it) {
     ImagePayloads pay;
     if (!BuildImagePayloads(it, pay)) return false;
 
-    ClipboardWriter w(nullptr);  // attach to current task's clipboard chain
+    ClipboardWriter w(owner);
     if (!w.ok()) return false;
     if (!pay.png.empty()) {
       UINT pngFmt = RegisterClipboardFormatW(L"PNG");
@@ -181,7 +181,7 @@ bool RestoreItemToClipboard(const Item& it) {
     return wrote;
   }
 
-  ClipboardWriter w(nullptr);  // attach to current task's clipboard chain
+  ClipboardWriter w(owner);
   if (!w.ok()) return false;
 
   switch (it.type) {

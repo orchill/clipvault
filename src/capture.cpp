@@ -85,58 +85,101 @@ static size_t DibBitsOffset(const BITMAPINFOHEADER* h) {
 
 // Crude RTF -> text for preview/search when the source provides no plain text
 // (some apps put only RTF on the clipboard).
-static wstring RtfToText(const std::vector<u8>& rtf) {
+wstring RtfToText(const std::vector<u8>& rtf) {
+  static const char* const kSkipDest[] = {"fonttbl", "colortbl", "stylesheet", "info", "pict",
+                                          "header", "footer", "listtable", "listoverridetable",
+                                          "rsidtbl", "generator", "themedata", "colorschememapping",
+                                          "latentstyles", "datastore", "xmlnstbl", "object"};
+  constexpr size_t kMaxOut = 8192;
   wstring out;
-  bool skippingDest = false;  // {\fonttbl ...} / {\colortbl ...} etc.
-  int groupDepth = 0;
-  for (size_t k = 0; k < rtf.size(); k++) {
-    char c = (char)rtf[k];
+  int depth = 0;
+  int skipDepth = 0;       // > 0: skipping the destination group opened at this depth
+  bool groupStart = false; // just after '{': the next control word names the group
+  int ucSkip = 1;          // \ucN: fallback chars to drop after each \uN
+  int pendingSkip = 0;     // fallback chars still to drop
+  auto emit = [&](wchar_t ch) {
+    if (pendingSkip > 0) { pendingSkip--; return; }
+    if (!skipDepth && out.size() < kMaxOut) out += ch;
+  };
+  auto hex = [](u8 h) -> int {
+    if (h >= '0' && h <= '9') return h - '0';
+    if (h >= 'a' && h <= 'f') return h - 'a' + 10;
+    if (h >= 'A' && h <= 'F') return h - 'A' + 10;
+    return -1;
+  };
+  const size_t n = rtf.size();
+  for (size_t k = 0; k < n; k++) {
+    u8 c = rtf[k];
     if (c == '{') {
-      groupDepth++;
-      // known destination groups to skip entirely
-      if (k + 12 <= rtf.size() && (memcmp(&rtf[k + 1], "\\fonttbl", 8) == 0 ||
-                                 memcmp(&rtf[k + 1], "\\colortbl", 9) == 0 ||
-                                 memcmp(&rtf[k + 1], "\\stylesheet", 11) == 0 ||
-                                 memcmp(&rtf[k + 1], "\\info", 5) == 0 ||
-                                 memcmp(&rtf[k + 1], "\\pict", 5) == 0))
-        skippingDest = true;
+      depth++;
+      groupStart = true;
+      pendingSkip = 0;
       continue;
     }
     if (c == '}') {
-      groupDepth--;
-      if (groupDepth <= 0) { skippingDest = false; groupDepth = 0; }
+      if (skipDepth && depth == skipDepth) skipDepth = 0;  // skipped group closed
+      if (depth > 0) depth--;
+      groupStart = false;
+      pendingSkip = 0;
       continue;
     }
     if (c == '\\') {
-      size_t j = k + 1;
-      if (j < rtf.size() && rtf[j] == '\'') {  // \'hh -> latin-1 char
-        if (j + 2 < rtf.size()) {
-          auto hex = [](char h) -> int {
-            if (h >= '0' && h <= '9') return h - '0';
-            if (h >= 'a' && h <= 'f') return h - 'a' + 10;
-            if (h >= 'A' && h <= 'F') return h - 'A' + 10;
-            return -1;
-          };
-          int hi = hex((char)rtf[j + 1]), lo = hex((char)rtf[j + 2]);
-          if (hi >= 0 && lo >= 0) out += (wchar_t)((hi << 4) | lo);
-        }
-        k = j + 2;
+      if (k + 1 >= n) break;
+      u8 d = rtf[k + 1];
+      bool wasGroupStart = groupStart;
+      groupStart = false;
+      // control symbols: escaped literals and specials
+      if (d == '\\' || d == '{' || d == '}') { emit((wchar_t)d); k++; continue; }
+      if (d == '~') { emit(L'\xA0'); k++; continue; }
+      if (d == '_') { emit(L'-'); k++; continue; }
+      if (d == '*') {  // {\* ...}: ignorable destination
+        if (wasGroupStart && !skipDepth) skipDepth = depth;
+        k++;
         continue;
       }
-      // control word: letters then optional number
-      size_t wordStart = j;
-      while (j < rtf.size() && ((rtf[j] >= 'a' && rtf[j] <= 'z') || (rtf[j] >= 'A' && rtf[j] <= 'Z'))) j++;
-      size_t wordLen = j - wordStart;
-      while (j < rtf.size() && (rtf[j] == '-' || (rtf[j] >= '0' && rtf[j] <= '9'))) j++;
-      if (j < rtf.size() && rtf[j] == ' ') j++;
-      if (wordLen == 3 && memcmp(&rtf[wordStart], "par", 3) == 0) out += L'\n';
-      else if (wordLen == 3 && memcmp(&rtf[wordStart], "tab", 3) == 0) out += L'\t';
+      if (d == '\'') {  // \'hh: code page byte (treated as Latin-1)
+        if (k + 3 < n) {
+          int hi = hex(rtf[k + 2]), lo = hex(rtf[k + 3]);
+          if (hi >= 0 && lo >= 0) emit((wchar_t)((hi << 4) | lo));
+        }
+        k += 3;
+        continue;
+      }
+      if (d == '\r' || d == '\n') { emit(L'\n'); k++; continue; }  // \<newline> = \par
+      if (!((d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z'))) { k++; continue; }
+      // control word: letters, optional signed number, optional space delimiter
+      size_t j = k + 1, ws = j;
+      while (j < n && ((rtf[j] >= 'a' && rtf[j] <= 'z') || (rtf[j] >= 'A' && rtf[j] <= 'Z'))) j++;
+      string word((const char*)&rtf[ws], j - ws);
+      bool hasNum = false, neg = false;
+      long num = 0;
+      if (j < n && rtf[j] == '-') { neg = true; j++; }
+      while (j < n && rtf[j] >= '0' && rtf[j] <= '9') {
+        hasNum = true;
+        if (num < 1000000) num = num * 10 + (rtf[j] - '0');
+        j++;
+      }
+      if (neg) num = -num;
+      if (j < n && rtf[j] == ' ') j++;
       k = j - 1;
+
+      if (wasGroupStart && !skipDepth) {
+        for (auto* dest : kSkipDest)
+          if (word == dest) { skipDepth = depth; break; }
+      }
+      if (word == "par" || word == "line" || word == "row") emit(L'\n');
+      else if (word == "tab" || word == "cell") emit(L'\t');
+      else if (word == "uc" && hasNum) ucSkip = num < 0 ? 0 : (int)num;
+      else if (word == "u" && hasNum) {
+        emit((wchar_t)(num < 0 ? num + 65536 : num));
+        pendingSkip = ucSkip;
+      }
       continue;
     }
-    if (!skippingDest && (unsigned char)c >= 0x20 && c != '\n' && c != '\r') {
-      if (out.size() < 8192) out += (wchar_t)(unsigned char)c;
-    }
+    groupStart = false;
+    if (c == '\r' || c == '\n') continue;  // raw line breaks are not content
+    if (c < 0x20) continue;
+    emit((wchar_t)c);
   }
   return out;
 }
@@ -186,10 +229,17 @@ CaptureResult CaptureClipboard() {
   // --- priority: image > rtf > html > text > files ---
   // A malformed/unreadable higher-priority format falls through to the next
   // one instead of discarding the whole capture; nothing malformed is accepted.
+  //
+  // Exception: Office (Excel cells, Word/PowerPoint/OneNote text) puts a
+  // rendered picture next to real text + RTF. Text with RTF means the user
+  // copied text, so the picture is ignored. Browsers copying an image offer
+  // no RTF, so real image copies are unaffected.
   UINT dibFmt = IsClipboardFormatAvailable(CF_DIBV5) ? CF_DIBV5
                 : IsClipboardFormatAvailable(CF_DIB) ? CF_DIB : 0;
   bool hasPng = IsClipboardFormatAvailable(pngFmt);
-  if (dibFmt || hasPng) {
+  bool textCopy = IsClipboardFormatAvailable(rtfFmt) &&
+                  r.text.find_first_not_of(L" \t\r\n\xFFFC") != wstring::npos;
+  if ((dibFmt || hasPng) && !textCopy) {
     bool got = false;
     if (hasPng) {
       std::vector<u8> png;

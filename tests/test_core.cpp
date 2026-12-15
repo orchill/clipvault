@@ -1,5 +1,6 @@
 // test_core.cpp — deterministic regression tests for the audit fixes.
 // Linked against the app's object files; exits non-zero on any failure.
+#include "../src/capture.h"
 #include "../src/history.h"
 #include "../src/imaging.h"
 #include "../src/restore.h"
@@ -11,6 +12,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+
+#include <objidl.h>
+#include <gdiplus.h>
 
 using namespace cv;
 
@@ -486,35 +490,198 @@ static void testMisc() {
   CHECK(ImagingSkippedCaptures() >= 0);
 }
 
-static void testThemeContrast() {
-  printf("== theme contrast (WCAG 2.x ratios) ==\n");
-  Theme light = BuildTheme((int)ThemeMode::Light);
-  // normal text: >= 4.5:1
-  CHECK(ContrastRatio(light.text, light.bg) >= 4.5);
-  CHECK(ContrastRatio(light.text, light.surface) >= 4.5);
-  CHECK(ContrastRatio(light.text, light.elevated) >= 4.5);    // selected row content
-  CHECK(ContrastRatio(light.textDim, light.bg) >= 4.5);
-  CHECK(ContrastRatio(light.textDim, light.chipIdle) >= 4.5);  // idle chip label
-  CHECK(ContrastRatio(light.textMuted, light.bg) >= 4.5);      // meta line on rows
-  CHECK(ContrastRatio(light.textMuted, light.surface) >= 4.5);
-  CHECK(ContrastRatio(light.textDim, light.hover) >= 4.5);     // meta on hovered row
-  CHECK(ContrastRatio(light.textDim, light.sel) >= 4.5);       // meta on selected row
-  CHECK(ContrastRatio(light.accent, light.bg) >= 4.5);         // header name, section titles
-  CHECK(ContrastRatio(light.error, light.bg) >= 4.5);
-  CHECK(ContrastRatio(light.chipText, light.accent2) >= 4.5);  // active chip / Save label
-  CHECK(ContrastRatio(light.placeholder, light.surface) >= 4.5);
-  // interactive components / boundaries: >= 3:1
-  CHECK(ContrastRatio(light.scrollbar, light.bg) >= 3.0);
-  CHECK(ContrastRatio(light.stroke, light.sel) >= 3.0);        // selection border
+static void checkThemeContrast(const char* name, const Theme& t) {
+  printf("  -- %s --\n", name);
+  // every row/panel fill that words can sit on
+  const COLORREF fills[] = {t.bg, t.surface, t.hover, t.sel};
+  const char* fillNames[] = {"bg", "surface", "hover", "sel"};
+  for (int k = 0; k < 4; k++) {
+    bool ok = ContrastRatio(t.text, fills[k]) >= 4.5 && ContrastRatio(t.textDim, fills[k]) >= 4.5 &&
+              ContrastRatio(t.accent, fills[k]) >= 4.5 &&  // pinned icon, focus ring text
+              ContrastRatio(t.error, fills[k]) >= 4.5 &&
+              ContrastRatio(t.placeholder, fills[k]) >= 4.5;
+    printf("  %s %s: text/dim/accent/error/placeholder >= 4.5:1\n", ok ? "PASS" : "FAIL", fillNames[k]);
+    if (!ok) g_failed++;
+  }
+  CHECK(ContrastRatio(t.chipText, t.accent) >= 4.5);    // active chip, Save button label
+  CHECK(ContrastRatio(t.textDim, t.chipIdle) >= 4.5);   // idle chip label
+  CHECK(ContrastRatio(t.scrollbar, t.bg) >= 3.0);       // interactive component
+  CHECK(ContrastRatio(t.accent, t.sel) >= 3.0);         // selection ring vs its fill
+}
 
-  // dark theme is preserved unchanged; floor-guard the same relationships
-  Theme dark = BuildTheme((int)ThemeMode::Dark);
-  CHECK(ContrastRatio(dark.text, dark.bg) >= 4.5);
-  CHECK(ContrastRatio(dark.textDim, dark.bg) >= 3.5);
-  CHECK(ContrastRatio(dark.textMuted, dark.bg) >= 3.5);
-  CHECK(ContrastRatio(dark.textDim, dark.hover) >= 3.5);
-  CHECK(ContrastRatio(dark.chipText, dark.accent2) >= 4.5);
-  CHECK(ContrastRatio(dark.error, dark.bg) >= 3.5);
+static void testThemeContrast() {
+  printf("== theme contrast (WCAG 2.x ratios, both themes) ==\n");
+  checkThemeContrast("light", BuildTheme((int)ThemeMode::Light));
+  checkThemeContrast("dark", BuildTheme((int)ThemeMode::Dark));
+  // guide base tokens are used verbatim where they pass
+  Theme d = BuildTheme((int)ThemeMode::Dark);
+  CHECK(d.bg == RGB(0x0F, 0x12, 0x16) && d.accent == RGB(0x3B, 0x9B, 0xE6));
+  Theme l = BuildTheme((int)ThemeMode::Light);
+  CHECK(l.bg == RGB(0xFF, 0xFF, 0xFF) && l.text == RGB(0x11, 0x14, 0x18));
+}
+
+// ---- AUDIT.md (15 Dec 2026) regressions -----------------------------------
+
+static void testAuditHistory() {
+  printf("== audit: history ordering, eviction, thumbnails ==\n");
+  Settings& s = Settings::I();
+  s.maxItems = 5;
+
+  // #5: re-copy moves to top even when nothing is pinned
+  {
+    s.dupMode = (int)DupMode::MoveTop;
+    History h;
+    h.Add(makeTextItem("mt-A", L"a", false));
+    h.Add(makeTextItem("mt-B", L"b", false));
+    h.Add(makeTextItem("mt-C", L"c", false));  // order: C B A
+    CHECK(h.PinnedCount() == 0);
+    CHECK(h.Add(makeTextItem("mt-A", L"a", false)) == 0);
+    CHECK(h.Items()[0].hash == Fnv64("mt-A", 4));  // A is back on top
+    CHECK(h.TotalCount() == 3);
+  }
+
+  // #11: allow-duplicates eviction must not delete a blob the new item uses
+  {
+    s.dupMode = (int)DupMode::Allow;
+    History h;
+    Item first = makeImageItem("shared-img", 100);
+    std::string blob = first.imgFile;
+    h.Add(std::move(first));
+    for (int k = 0; k < 4; k++) {
+      char seed[32];
+      snprintf(seed, 32, "filler-%d", k);
+      h.Add(makeImageItem(seed, 100));
+    }
+    CHECK(h.UnpinnedCount() == 5);  // full; "shared-img" is the oldest
+    h.Add(makeImageItem("shared-img", 100));  // same content -> same blob file
+    CHECK(h.UnpinnedCount() == 5);
+    CHECK(h.Items()[0].imgFile == blob);
+    CHECK(blobExists(blob));  // still referenced by the new copy
+    h.ClearAll();
+  }
+
+  // #6: a duplicate's thumbnail is owned (and freed) by the dropped Item
+  {
+    s.dupMode = (int)DupMode::MoveTop;
+    ULONG_PTR tok = 0;
+    Gdiplus::GdiplusStartupInput gsi;
+    Gdiplus::GdiplusStartup(&tok, &gsi, nullptr);
+    {
+      History h;
+      h.Add(makeImageItem("thumb-img", 10));
+      Item dup = makeImageItem("thumb-img", 10);
+      dup.thumb.reset(new Gdiplus::Bitmap(8, 8, PixelFormat32bppARGB));
+      CHECK(h.Add(std::move(dup)) == 0);  // RAII: no leak, no double free
+      CHECK(h.TotalCount() == 1);
+      h.FreeThumbs();
+      h.ClearAll();
+    }
+    Gdiplus::GdiplusShutdown(tok);
+  }
+  s.dupMode = (int)DupMode::MoveTop;
+  s.maxItems = 25;
+}
+
+static void testAuditPersistence() {
+  printf("== audit: persistence off leaves nothing on disk ==\n");
+  Settings& s = Settings::I();
+  Storage st;
+  History h;
+  Item t = makeTextItem("np-A", L"secret", true);  // spilled to a blob
+  std::string blob = t.blobFile;
+  h.Add(std::move(t));
+  s.persist = true;
+  CHECK(st.Save(h));
+  CHECK(FileExistsW(DataDir() + L"\\items.json"));
+
+  // #3: turning persistence off removes the saved file on the next save
+  s.persist = false;
+  CHECK(st.Save(h));
+  CHECK(!FileExistsW(DataDir() + L"\\items.json"));
+  // ...and exit clears every blob of the session
+  h.ClearAll();
+  CHECK(!blobExists(blob));
+
+  // startup sweep: blobs nothing references are removed, referenced stay
+  s.persist = true;
+  History h2;
+  Item keep = makeImageItem("sweep-keep", 1);
+  std::string keepBlob = keep.imgFile;
+  h2.Add(std::move(keep));
+  WriteAllBytesAtomic(blobPath("orphan.png"), "x", 1);
+  WriteAllBytesAtomic(blobPath("pending-1.png.tmp"), "x", 1);
+  h2.SweepOrphanBlobs();
+  CHECK(blobExists(keepBlob));
+  CHECK(!blobExists("orphan.png"));
+  CHECK(!blobExists("pending-1.png.tmp"));
+  h2.ClearAll();
+  s.persist = true;
+}
+
+static void testAuditRtf() {
+  printf("== audit: RTF-only clipboard text ==\n");
+  auto rtf = [](const char* s) { return std::vector<u8>(s, s + strlen(s)); };
+  // #7: text after the font/color tables must survive
+  std::wstring a = RtfToText(rtf(
+      "{\\rtf1\\ansi{\\fonttbl{\\f0 Calibri;}{\\f1 Arial;}}{\\colortbl;\\red255\\green0\\blue0;}"
+      "\\f0 Hello \\b world\\b0\\par Second}"));
+  CHECK(a == L"Hello world\nSecond");
+  // escaped braces and backslashes are literal text, not group delimiters
+  std::wstring b = RtfToText(rtf("{\\rtf1{\\fonttbl{\\f0 X;}}a\\{b\\}c\\\\d}"));
+  CHECK(b == L"a{b}c\\d");
+  // ignorable destinations and \uN with fallback characters
+  std::wstring c = RtfToText(rtf("{\\rtf1{\\*\\generator Riched20;}caf\\u233?\\'e9}"));
+  CHECK(c == L"caf\xE9\xE9");
+  CHECK(RtfToText(rtf("{\\rtf1{\\fonttbl{\\f0 X;}}}")).empty());
+}
+
+static void testAuditConfig() {
+  printf("== audit: config persistence and range checks ==\n");
+  Settings& s = Settings::I();
+  // #2: hoverPreview round-trips
+  s.hoverPreview = false;
+  CHECK(s.Save());
+  s.hoverPreview = true;
+  CHECK(s.Load());
+  CHECK(s.hoverPreview == false);
+  // #15: out-of-range values are clamped or reset
+  const char* wild =
+      "{\"dupMode\":7,\"themeMode\":-1,\"autoCleanDays\":-5,\"maxImageMB\":-1,"
+      "\"hotkey\":{\"mod\":0,\"vk\":86}}";
+  WriteAllBytesAtomic(DataDir() + L"\\config.json", wild, strlen(wild));
+  Settings fresh;
+  CHECK(fresh.Load());
+  CHECK(fresh.dupMode == (int)DupMode::MoveTop);
+  CHECK(fresh.themeMode == (int)ThemeMode::Dark);
+  CHECK(fresh.autoCleanDays == 0);
+  CHECK(fresh.maxImageMB >= 10);
+  CHECK(fresh.hotkeyMods == (MOD_CONTROL | MOD_SHIFT));  // modifier-less combo rejected
+  const char* zero = "{\"maxImageMB\":0}";
+  WriteAllBytesAtomic(DataDir() + L"\\config.json", zero, strlen(zero));
+  Settings z;
+  CHECK(z.Load());
+  CHECK(z.maxImageMB >= 10);  // 0 would delete every unpinned image
+  DeleteFileQuiet(DataDir() + L"\\config.json");
+  s.hoverPreview = true;
+}
+
+static void testAuditMisc() {
+  printf("== audit: hashing and key names ==\n");
+  // #4: pixel hash is stride independent and matches the contiguous form
+  u8 packed[2 * 2 * 4];
+  for (int k = 0; k < 16; k++) packed[k] = (u8)(k * 13);
+  u8 padded[2 * 12] = {};
+  for (int row = 0; row < 2; row++) memcpy(padded + row * 12, packed + row * 8, 8);
+  CHECK(PixelHash(packed, 2, 2, 8) == PixelHash(padded, 2, 2, 12));
+  CHECK(PixelHash(packed, 2, 2, 8) ==
+        Fnv64Combine(Fnv64Combine(Fnv64(packed, sizeof(packed)), 2), 2));  // old DIB hash
+  CHECK(Fnv64Continue(Fnv64("ab", 2), "cd", 2) == Fnv64("abcd", 4));
+  // #16: long key names are not truncated and arrows aren't numpad names
+  std::wstring pg = HotkeyToString(MOD_CONTROL, VK_NEXT);
+  std::wstring up = HotkeyToString(MOD_CONTROL, VK_UP);
+  printf("  (key names: %ls | %ls)\n", pg.c_str(), up.c_str());
+  CHECK(pg.size() > 8 + 5);  // longer than the old 8-char buffer allowed
+  CHECK(up.find(L"Num") == std::wstring::npos);
 }
 
 int main() {
@@ -537,6 +704,11 @@ int main() {
   testRestoreSafety();
   testMisc();
   testThemeContrast();
+  testAuditHistory();
+  testAuditPersistence();
+  testAuditRtf();
+  testAuditConfig();
+  testAuditMisc();
 
   if (g_failed)
     printf("\nFAILED: %d check(s)\n", g_failed);

@@ -22,11 +22,10 @@ u64 Item::DisplaySize() const {
   return text.size() * 2;
 }
 
-static void FreeThumb(Item& it) {
-  if (it.thumb) {
-    delete (Gdiplus::Bitmap*)it.thumb;
-    it.thumb = nullptr;
-  }
+void ThumbDeleter::operator()(void* p) const { delete (Gdiplus::Bitmap*)p; }
+
+void History::FreeThumbs() {
+  for (auto& it : items_) it.thumb.reset();
 }
 
 Item* History::Find(i64 id) {
@@ -45,43 +44,46 @@ int History::Add(Item&& it) {
   Settings& s = Settings::I();
   Item* ex = FindHash(it.hash);
   if (ex && s.dupMode != (int)DupMode::Allow) {
+    // `it` is dropped here; its thumbnail (if any) is freed by ThumbPtr
     if (s.dupMode == (int)DupMode::KeepPos) {
       // keep the existing timestamp so the entry keeps its position on reload
     } else {
       ex->ts = it.ts;
       ex->size = it.size ? it.size : ex->size;
     }
-    if (s.dupMode == (int)DupMode::MoveTop && !ex->pinned && pinnedCount_ > 0) {
+    if (s.dupMode == (int)DupMode::MoveTop && !ex->pinned) {
       // move to newest unpinned position (front of the unpinned section)
       size_t idx = (size_t)(ex - items_.data());
-      Item moved = std::move(*ex);
-      items_.erase(items_.begin() + idx);
-      items_.insert(items_.begin() + pinnedCount_, std::move(moved));
+      if (idx != pinnedCount_) {
+        Item moved = std::move(*ex);
+        items_.erase(items_.begin() + idx);
+        items_.insert(items_.begin() + pinnedCount_, std::move(moved));
+      }
     }
     return 0;
   }
 
-  if (UnpinnedCount() + 1 > (size_t)s.maxItems) {
-    // History full: spec requires removing the OLDEST UNPINNED item first and
-    // never deleting pinned items. If every entry is pinned, nothing is removed.
-    if (UnpinnedCount() > 0) {
-      size_t victim = items_.size() - 1;  // back of unpinned section = oldest
-      string blobFile = items_[victim].blobFile;
-      string imgFile = items_[victim].imgFile;
-      FreeThumb(items_[victim]);
-      items_.pop_back();
-      DeleteBlobsIfUnreferenced(blobFile, imgFile);  // after removal: refs are honest
-    }
-  }
-
+  // Insert first, evict after: in "allow duplicates" mode the evicted item
+  // may share its content-addressed blob with the new one, and the GC must
+  // see the new reference or it would delete a file that is still in use.
   items_.insert(items_.begin() + pinnedCount_, std::move(it));
+
+  // History full: remove the OLDEST UNPINNED item(s), never pinned ones.
+  // The new item sits at the front of the unpinned section, so it is never
+  // the victim (maxItems >= 5).
+  while (UnpinnedCount() > (size_t)s.maxItems && UnpinnedCount() > 1) {
+    size_t victim = items_.size() - 1;  // back of unpinned section = oldest
+    string blobFile = items_[victim].blobFile;
+    string imgFile = items_[victim].imgFile;
+    items_.pop_back();
+    DeleteBlobsIfUnreferenced(blobFile, imgFile);  // after removal: refs are honest
+  }
   return 1;
 }
 
 void History::UnlinkAt(size_t idx) {
   string blobFile = items_[idx].blobFile;
   string imgFile = items_[idx].imgFile;
-  FreeThumb(items_[idx]);
   if (idx < pinnedCount_) pinnedCount_--;
   items_.erase(items_.begin() + idx);
   DeleteBlobsIfUnreferenced(blobFile, imgFile);  // after removal: refs are honest
@@ -124,7 +126,6 @@ void History::ClearUnpinned() {
   for (size_t k = items_.size(); k-- > pinnedCount_;) {
     names.push_back(items_[k].blobFile);
     names.push_back(items_[k].imgFile);
-    FreeThumb(items_[k]);
   }
   items_.resize(pinnedCount_);
   GcUnreferenced(names);
@@ -135,7 +136,6 @@ void History::ClearAll() {
   for (auto& it : items_) {
     names.push_back(it.blobFile);
     names.push_back(it.imgFile);
-    FreeThumb(it);
   }
   items_.clear();
   pinnedCount_ = 0;
@@ -181,6 +181,24 @@ void History::GcUnreferenced(const std::vector<string>& names) {
       if (it.blobFile == f || it.imgFile == f) { referenced = true; break; }
     if (!referenced) DeleteFileQuiet(BlobDir() + L"\\" + Utf8ToUtf16(f));
   }
+}
+
+void History::SweepOrphanBlobs() {
+  wstring dir = BlobDir();
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) return;
+  std::vector<wstring> doomed;
+  do {
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+    string name = Utf16ToUtf8(fd.cFileName);
+    bool referenced = false;
+    for (auto& it : items_)
+      if (it.blobFile == name || it.imgFile == name) { referenced = true; break; }
+    if (!referenced) doomed.push_back(dir + L"\\" + fd.cFileName);
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+  for (auto& f : doomed) DeleteFileQuiet(f);
 }
 
 void History::BuildView(const wstring& searchLower, int filter, std::vector<Item*>& out) {

@@ -38,6 +38,8 @@ inline bool ContainsICW(const wstring& hay, const wstring& needleLower) {
 
 // ---------- hashing (FNV-1a 64) ----------
 u64 Fnv64(const void* data, size_t len);
+// streaming form: Fnv64Continue(Fnv64(a), b) == Fnv64(a + b)
+u64 Fnv64Continue(u64 h, const void* data, size_t len);
 inline u64 Fnv64Combine(u64 h, u64 v) { h ^= (u64)v; h *= 0x100000001b3ULL; return h; }
 string HashToHex(u64 h);
 

@@ -3,9 +3,18 @@
 #include "settings.h"
 #include "util.h"
 
+#include <memory>
+
 namespace cv {
 
 enum class ItemType { Text = 0, Rtf, Html, Image, Files };
+
+// Owns a Gdiplus::Bitmap* thumbnail (void* keeps gdiplus.h out of this header).
+// Must be released before GdiplusShutdown.
+struct ThumbDeleter {
+  void operator()(void* p) const;
+};
+using ThumbPtr = std::unique_ptr<void, ThumbDeleter>;
 
 const wchar_t* ItemTypeName(ItemType t);
 
@@ -26,7 +35,7 @@ struct Item {
   bool pinned = false;
   wstring srcApp;            // source process (no .exe)
 
-  void* thumb = nullptr;     // Gdiplus::Bitmap* — void* to avoid including gdiplus here
+  ThumbPtr thumb;            // Gdiplus::Bitmap*, runtime-only, freed with the item
   bool thumbPending = false; // transient: thumbnail regeneration queued
 
   u64 DisplaySize() const;
@@ -44,6 +53,10 @@ class History {
   void ClearAll();
   void AutoClean(int days);
   void EnforceImageBudget(u64 maxBytes);
+  // Deletes every file in BlobDir() that no item references (crash leftovers,
+  // temp files, blobs of a session that was not persisted).
+  void SweepOrphanBlobs();
+  void FreeThumbs();  // releases all thumbnails (call before GdiplusShutdown)
 
   Item* Find(i64 id);
   Item* FindHash(u64 h);

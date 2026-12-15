@@ -70,7 +70,7 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
     wstring path = BlobDir() + L"\\" + Utf8ToUtf16(it.imgFile);
     Gdiplus::Bitmap decoded(path.c_str());
     if (decoded.GetLastStatus() == Gdiplus::Ok)
-      it.thumb = MakeThumbFromBitmap(&decoded, 96);
+      it.thumb.reset(MakeThumbFromBitmap(&decoded, 96));
     ImageResult* res = new ImageResult();
     res->thumbOnly = true;
     res->item = std::move(job->item);
@@ -80,27 +80,43 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
 
   if (!job->pngBytes.empty()) {
     // "PNG" clipboard format: bytes are already encoded — write them directly.
-    it.hash = Fnv64(job->pngBytes.data(), job->pngBytes.size());
+    // The name depends on the pixel hash, which needs a decode first, so the
+    // bytes land under a temporary name and are renamed afterwards.
+    wstring pending = BlobDir() + L"\\pending-" + std::to_wstring(GetCurrentThreadId()) + L".png";
+    if (!WriteAllBytesAtomic(pending, job->pngBytes.data(), job->pngBytes.size())) return;
+    it.hash = Fnv64(job->pngBytes.data(), job->pngBytes.size());  // fallback: undecodable
+    {
+      Gdiplus::Bitmap decoded(pending.c_str());  // holds the file open: scoped
+      if (decoded.GetLastStatus() == Gdiplus::Ok) {
+        w = (int)decoded.GetWidth();
+        h = (int)decoded.GetHeight();
+        it.imgW = w;
+        it.imgH = h;
+        Gdiplus::BitmapData bd;
+        Gdiplus::Rect rc(0, 0, w, h);
+        if (w > 0 && h > 0 &&
+            decoded.LockBits(&rc, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &bd) ==
+                Gdiplus::Ok) {
+          it.hash = PixelHash(bd.Scan0, w, h, bd.Stride);
+          decoded.UnlockBits(&bd);
+        }
+        it.thumb.reset(MakeThumbFromBitmap(&decoded, 96));
+      }
+    }
     base = BlobDir() + L"\\" + Utf8ToUtf16(HashToHex(it.hash)) + L".png";
-    if (!WriteAllBytesAtomic(base, job->pngBytes.data(), job->pngBytes.size())) return;
+    if (!MoveFileExW(pending.c_str(), base.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+      DeleteFileQuiet(pending);
+      return;
+    }
     it.imgFile = HashToHex(it.hash) + ".png";
     it.imgJpeg = false;
     it.size = job->pngBytes.size();
-
-    Gdiplus::Bitmap decoded(base.c_str());
-    if (decoded.GetLastStatus() == Gdiplus::Ok) {
-      w = (int)decoded.GetWidth();
-      h = (int)decoded.GetHeight();
-      it.imgW = w;
-      it.imgH = h;
-      it.thumb = MakeThumbFromBitmap(&decoded, 96);
-    }
   } else {
     if (!DibToBgra(job->dibHeader, job->dibBits, job->dibHasAlpha, bgra, w, h)) return;
     it.imgW = w;
     it.imgH = h;
     // stable content hash (independent of chosen container format)
-    it.hash = Fnv64Combine(Fnv64Combine(Fnv64(bgra.data(), bgra.size()), (u64)w), (u64)h);
+    it.hash = PixelHash(bgra.data(), w, h, w * 4);
     base = BlobDir() + L"\\" + Utf8ToUtf16(HashToHex(it.hash));
 
     Gdiplus::Bitmap wrapped(w, h, w * 4, PixelFormat32bppARGB, bgra.data());
@@ -140,7 +156,7 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
     }
     if (!saved) return;
 
-    it.thumb = MakeThumbFromBitmap(&wrapped, 96);
+    it.thumb.reset(MakeThumbFromBitmap(&wrapped, 96));
   }
 
   ImageResult* res = new ImageResult();
@@ -325,6 +341,15 @@ void* MakeThumb(const std::vector<u8>& bgra, int w, int h, int boxPx, int /*dpi*
   }
   g.DrawImage(&wrapped, dst, 0, 0, w, h, Gdiplus::UnitPixel);
   return t;
+}
+
+u64 PixelHash(const void* bgra, int w, int h, int stride) {
+  // row-wise so a padded/negative GDI+ stride hashes like a packed buffer
+  u64 hash = 0xcbf29ce484222325ULL;
+  const u8* base = (const u8*)bgra;
+  for (int row = 0; row < h; row++)
+    hash = Fnv64Continue(hash, base + (ptrdiff_t)row * stride, (size_t)w * 4);
+  return Fnv64Combine(Fnv64Combine(hash, (u64)w), (u64)h);
 }
 
 bool GetEncoderClsid(const wchar_t* mime, CLSID* out) {

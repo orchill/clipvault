@@ -1,7 +1,7 @@
 // gen_icon.cpp — generates resources/app.ico (pure C++, no dependencies).
-// Blocky Phosphor identity: flat dark board (#111412) with a thin border,
-// surface panel (#181D19), green clip (#5FAD78) and the selected-row accent
-// bar + history lines (#8BCF9B) — the popup's visual language, miniaturized.
+// Icon in the app's design-guide palette: flat dark board (#0F1216) with a thin
+// border (#262C34), surface panel (#171B21), blue clip + selection ring
+// (#3B9BE6) and dim history lines (#9AA4B0) — the popup, miniaturized.
 #include <windows.h>
 
 #include <cstdint>
@@ -83,31 +83,31 @@ int main(int argc, char** argv) {
     Img im(n);
     double m = n * 0.06;                 // margin
     double x0 = m, y0 = m, x1 = n - m, y1 = n - m;
-    double rad = n * 0.13;               // blocky: minimal corner radius
+    double rad = n * 0.20;               // soft corners, like the 12 dip card radius
 
-    // board: thin border (#2B342D) around the flat dark background (#111412)
-    DrawRoundRect(im, x0, y0, x1, y1, rad, 0x2D, 0x34, 0x2B);
+    // board: thin border (#262C34) around the flat dark background (#0F1216)
+    DrawRoundRect(im, x0, y0, x1, y1, rad, 0x34, 0x2C, 0x26);
     double bw = n * 0.025;  // border width
     for (int y = 0; y < n; y++)
       for (int x = 0; x < n; x++) {
         double cov = RoundRectCoverage(x, y, x0 + bw, y0 + bw, x1 - bw, y1 - bw, rad * 0.85);
-        if (cov > 0) Blend(im, x, y, 0x12, 0x14, 0x11, cov);
+        if (cov > 0) Blend(im, x, y, 0x16, 0x12, 0x0F, cov);
       }
 
-    // paper: surface panel (#181D19), nearly square
+    // paper: surface panel (#171B21)
     double px0 = n * 0.26, py0 = n * 0.24, px1 = n * 0.74, py1 = n * 0.86;
-    DrawRoundRect(im, px0, py0, px1, py1, n * 0.04, 0x19, 0x1D, 0x18);
+    DrawRoundRect(im, px0, py0, px1, py1, n * 0.07, 0x21, 0x1B, 0x17);
 
-    // clip: secondary accent (#5FAD78), blocky tab on top of the paper
+    // clip: accent (#3B9BE6) tab on top of the paper
     double cx0 = n * 0.40, cy0 = n * 0.16, cx1 = n * 0.60, cy1 = n * 0.30;
-    DrawRoundRect(im, cx0, cy0, cx1, cy1, n * 0.04, 0x78, 0xAD, 0x5F);
+    DrawRoundRect(im, cx0, cy0, cx1, cy1, n * 0.05, 0xE6, 0x9B, 0x3B);
 
-    // selected-row motif: accent bar (#8BCF9B) + history lines (dim, dim, accent)
-    DrawRoundRect(im, n * 0.30, n * 0.38, n * 0.335, n * 0.74, n * 0.015, 0x9B, 0xCF, 0x8B);
+    // selected-row motif: accent bar (#3B9BE6) + history lines (dim, dim, accent)
+    DrawRoundRect(im, n * 0.30, n * 0.38, n * 0.335, n * 0.74, n * 0.015, 0xE6, 0x9B, 0x3B);
     double lx0 = n * 0.38, lx1 = n * 0.68;
-    DrawRoundRect(im, lx0, n * 0.40, lx1, n * 0.44, n * 0.015, 0x9A, 0xA4, 0x98);
-    DrawRoundRect(im, lx0, n * 0.52, lx1, n * 0.56, n * 0.015, 0x9A, 0xA4, 0x98);
-    DrawRoundRect(im, lx0, n * 0.64, n * 0.58, n * 0.68, n * 0.015, 0x9B, 0xCF, 0x8B);
+    DrawRoundRect(im, lx0, n * 0.40, lx1, n * 0.44, n * 0.015, 0xB0, 0xA4, 0x9A);
+    DrawRoundRect(im, lx0, n * 0.52, lx1, n * 0.56, n * 0.015, 0xB0, 0xA4, 0x9A);
+    DrawRoundRect(im, lx0, n * 0.64, n * 0.58, n * 0.68, n * 0.015, 0xE6, 0x9B, 0x3B);
 
     // pack as BMP-in-ICO (bottom-up rows + AND mask)
     size_t rowBytes = ((size_t)n + 31) / 32 * 4;
