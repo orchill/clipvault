@@ -2,6 +2,10 @@
 
 A lightweight, **native Windows clipboard manager**. ClipVault sits in your system tray, remembers everything you copy, and brings it back with a single keystroke.
 
+<p align="center">
+  <a href="https://github.com/orchill/clipvault/releases/latest"><img alt="Download ClipVault for Windows" src="https://img.shields.io/badge/%E2%AC%87%20DOWNLOAD-ClipVault%20for%20Windows-D99BB5?style=for-the-badge&labelColor=1C191B" height="48"></a>
+</p>
+
 ![popup](screenshots/popup.png)
 
 ## Install
@@ -106,6 +110,10 @@ Settings is one short window with changes applied immediately:
 
 - Don't type test strings into a PowerShell console to check Unicode — its codepage can mangle the characters *before* they reach the clipboard. Copy from a real app and paste back into Notepad.
 - Emoji render as monochrome outlines in the list (a GDI limitation); the underlying characters are preserved exactly and paste correctly.
+
+<p align="center">
+  <a href="https://github.com/orchill/clipvault/releases/latest"><img alt="Download ClipVault" src="https://img.shields.io/badge/%E2%AC%87%20DOWNLOAD-Get%20the%20latest%20release-D99BB5?style=for-the-badge&labelColor=1C191B" height="40"></a>
+</p>
 
 ## License
 
