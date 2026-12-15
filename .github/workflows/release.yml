@@ -10,19 +10,25 @@ on:
         required: true
         type: string
 
+# Least privilege: nothing can write by default. Only the publish job, which
+# runs no project code and installs no tools, is granted contents: write.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  build:
     runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      version: ${{ steps.ver.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
           ref: ${{ inputs.tag != '' && inputs.tag || github.ref }}
+          persist-credentials: false
 
       - name: Verify tag matches resources/app.rc
+        id: ver
         shell: pwsh
         env:
           INPUT_TAG: ${{ inputs.tag }}
@@ -35,8 +41,8 @@ jobs:
           if ($rc -notmatch 'VALUE\s+"ProductVersion"\s*,\s*"([^"]+)"') { throw 'ProductVersion missing in resources/app.rc' }
           $rcVer = $Matches[1].Trim() -replace '\.0$', ''
           if ($ver -ne $rcVer) { throw "Tag version '$ver' does not match app.rc '$rcVer'" }
-          "TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Build ClipVault.exe
         shell: cmd
@@ -52,18 +58,54 @@ jobs:
           cmake --build build-tests --config Release --target test_core || exit /b 1
           build-tests\Release\test_core.exe || exit /b 1
 
-      - name: Install Inno Setup
-        shell: cmd
-        run: choco install innosetup -y --no-progress
+      # Pinned, hash-verified Inno Setup (6.7.3): never run an unverified download.
+      - name: Install Inno Setup 6.7.3
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe'
+          $sha = '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732'
+          $exe = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+          Invoke-WebRequest -Uri $url -OutFile $exe -UseBasicParsing
+          $actual = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $sha) { throw "Inno Setup hash mismatch: expected $sha, got $actual" }
+          $p = Start-Process $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup install failed ($($p.ExitCode))" }
 
       - name: Package installer, portable zip, and checksums
         shell: powershell
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: .\installer\package.ps1 -Version $env:VERSION
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.build.outputs.tag }}
+      VERSION: ${{ needs.build.outputs.version }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.build.outputs.tag }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: dist
 
       - name: Generate release notes and publish GitHub release
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $prev = git describe --tags --abbrev=0 --match "v*" "$($env:TAG)^" 2>$null
           $log = if ($LASTEXITCODE -eq 0 -and $prev) { git log --format="%h %s" "$prev..$($env:TAG)" } else { git log -n 20 --format="%h %s" $env:TAG }
@@ -80,12 +122,13 @@ jobs:
           $notesFile = Join-Path $env:RUNNER_TEMP 'notes.md'
           Set-Content -Path $notesFile -Value $notes -Encoding utf8NoBOM
           $assets = Get-ChildItem -Path dist -File | ForEach-Object { $_.FullName }
-          gh release view $env:TAG 2>$null | Out-Null
+          $repo = $env:GITHUB_REPOSITORY
+          gh release view $env:TAG --repo $repo 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $env:TAG @assets --clobber
+            gh release upload $env:TAG @assets --clobber --repo $repo
             if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
-            gh release edit $env:TAG --title "ClipVault $ver" --notes-file $notesFile --latest
+            gh release edit $env:TAG --title "ClipVault $ver" --notes-file $notesFile --latest --repo $repo
           } else {
-            gh release create $env:TAG @assets --title "ClipVault $ver" --notes-file $notesFile --latest
+            gh release create $env:TAG @assets --title "ClipVault $ver" --notes-file $notesFile --latest --repo $repo
           }
           if ($LASTEXITCODE -ne 0) { throw 'gh release publish failed' }
