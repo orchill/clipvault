@@ -1,0 +1,91 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.5.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.tag != '' && inputs.tag || github.ref }}
+
+      - name: Verify tag matches resources/app.rc
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = $env:INPUT_TAG
+          if (-not $tag) { $tag = $env:GITHUB_REF_NAME }
+          if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') { throw "Invalid tag '$tag' (expected vX.Y.Z)" }
+          $ver = $Matches[1]
+          $rc = Get-Content -Raw resources/app.rc
+          if ($rc -notmatch 'VALUE\s+"ProductVersion"\s*,\s*"([^"]+)"') { throw 'ProductVersion missing in resources/app.rc' }
+          $rcVer = $Matches[1].Trim() -replace '\.0$', ''
+          if ($ver -ne $rcVer) { throw "Tag version '$ver' does not match app.rc '$rcVer'" }
+          "TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Build ClipVault.exe
+        shell: cmd
+        run: |
+          call build.bat
+          if errorlevel 1 exit /b 1
+          if not exist ClipVault.exe exit /b 1
+
+      - name: Build and run unit tests
+        shell: cmd
+        run: |
+          cmake -S . -B build-tests -A x64 || exit /b 1
+          cmake --build build-tests --config Release --target test_core || exit /b 1
+          build-tests\Release\test_core.exe || exit /b 1
+
+      - name: Install Inno Setup
+        shell: cmd
+        run: choco install innosetup -y --no-progress
+
+      - name: Package installer, portable zip, and checksums
+        shell: powershell
+        run: .\installer\package.ps1 -Version $env:VERSION
+
+      - name: Generate release notes and publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $prev = git describe --tags --abbrev=0 --match "v*" "$($env:TAG)^" 2>$null
+          $log = if ($LASTEXITCODE -eq 0 -and $prev) { git log --format="%h %s" "$prev..$($env:TAG)" } else { git log -n 20 --format="%h %s" $env:TAG }
+          if ($LASTEXITCODE -ne 0) { throw 'git log failed' }
+          $ver = $env:VERSION
+          $notes = @(
+            'Changes since last build:', '', '## clipvault', '', '```', ($log -join "`n"), '```', '',
+            '## Downloads', '',
+            "- ``ClipVault_${ver}_x64-setup.exe`` - Installer (recommended; installs per-user without admin)",
+            "- ``ClipVault_${ver}_x64-portable.zip`` - Portable archive",
+            '- `SHA256SUMS.txt` - SHA-256 checksums', '',
+            'The sha256 of each file is in `SHA256SUMS.txt`.'
+          ) -join "`n"
+          $notesFile = Join-Path $env:RUNNER_TEMP 'notes.md'
+          Set-Content -Path $notesFile -Value $notes -Encoding utf8NoBOM
+          $assets = Get-ChildItem -Path dist -File | ForEach-Object { $_.FullName }
+          gh release view $env:TAG 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG @assets --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
+            gh release edit $env:TAG --title "ClipVault $ver" --notes-file $notesFile --latest
+          } else {
+            gh release create $env:TAG @assets --title "ClipVault $ver" --notes-file $notesFile --latest
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'gh release publish failed' }

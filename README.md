@@ -4,6 +4,16 @@ A lightweight, **native Windows clipboard manager**. ClipVault sits in your syst
 
 ![popup](screenshots/popup.png)
 
+## Install
+
+Download from the [Releases](https://github.com/orchill/clipvault/releases) page:
+
+- **`ClipVault_<version>_x64-setup.exe`** (recommended) — installs for your user only, no admin prompt, into a single folder (`%LOCALAPPDATA%\Programs\ClipVault`). Uninstall from Windows Settings → Apps; your clipboard history is kept unless you choose to delete it.
+- **`ClipVault_<version>_x64-portable.zip`** — unzip anywhere and run `ClipVault.exe`.
+- `SHA256SUMS.txt` — checksums for both downloads.
+
+The executables are not code-signed yet, so Windows SmartScreen may show a warning the first time you run them.
+
 ## How it works
 
 1. Copy anything, from anywhere — ClipVault records it in the background.
