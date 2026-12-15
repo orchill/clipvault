@@ -12,7 +12,6 @@
 
 #include <cstdint>
 #include <cstring>
-#include <memory>
 #include <string>
 #include <vector>
 
@@ -32,9 +31,6 @@ string Utf16ToUtf8(const wchar_t* s, size_t len);
 inline string Utf16ToUtf8(const wstring& s) { return Utf16ToUtf8(s.data(), s.size()); }
 
 wstring ToLowerW(const wstring& s);
-inline bool ContainsICW(const wstring& hay, const wstring& needleLower) {
-  return ToLowerW(hay).find(needleLower) != wstring::npos; // simple; calls are rare (keystrokes only)
-}
 
 // ---------- hashing (FNV-1a 64) ----------
 u64 Fnv64(const void* data, size_t len);
@@ -56,7 +52,6 @@ bool DeleteFileQuiet(const wstring& path);
 wstring ExePath();
 wstring DataDir();     // %LOCALAPPDATA%\ClipVault (created on demand)
 wstring BlobDir();     // DataDir()\blobs
-std::vector<u8> ReadResource(int id, const wchar_t* type);
 
 // ---------- minimal JSON (DOM) ----------
 class Json {

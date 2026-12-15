@@ -1,7 +1,7 @@
 # ClipVault — Design Document
 
 A native Windows clipboard history utility focused on near-zero idle resource usage.
-Target: Windows 10 (1607+) / Windows 11. No runtime dependencies, no installer required.
+Target: Windows 10 (1607+) / Windows 11. No runtime dependencies; ships as a single exe, a per-user Inno Setup installer, or a portable zip.
 
 ---
 
@@ -13,13 +13,13 @@ Target: Windows 10 (1607+) / Windows 11. No runtime dependencies, no installer r
 | UI framework   | **Raw Win32 + GDI+ custom painting** (no framework) | Any packaged UI stack (WinUI 3, WPF, Electron, Qt) drags in tens of MB of runtime RAM and a GPU-composited tree that repaints at idle. A hand-painted Win32 popup repaints **only when the user interacts** and costs ~0 otherwise. |
 | Rendering      | GDI+ (shapes/images) + GDI `DrawTextW` (text, incl. color emoji via system font fallback) | GDI+ is in-box since XP, needs no extra DLL, supports anti-aliased rounded rects and thumbnails. GDI text gives ClearType + automatic font linking (color emoji works in plain `DrawTextW` on Win 8.1+). |
 | Build          | CMake (primary) + `build.bat` (one-shot MSVC or MinGW) | Reproducible; builds with MSVC or MinGW-w64. |
-| Libraries linked | `gdi32`, `gdiplus`, `user32`, `shell32`, `comctl32`, `dwmapi`, `uxtheme`, `advapi32` | All are inbox system DLLs. See README for why each exists. |
+| Libraries linked | `gdi32`, `gdiplus`, `user32`, `shell32`, `comctl32`, `dwmapi`, `advapi32`, `ole32` | All are inbox system DLLs. |
 
 **No third-party dependencies.** Everything links against Windows system libraries.
 
 ## 2. Architecture overview
 
-Ten small modules with one-way dependencies:
+Small modules with mostly one-way dependencies (the UI windows call back into `app`):
 
 ```
 main.cpp ─► app (orchestrator: monitor, tray, hotkey, timers)
@@ -28,9 +28,12 @@ main.cpp ─► app (orchestrator: monitor, tray, hotkey, timers)
               ├─► history      (ordering, dedup, pin, limits, search view)
               ├─► storage      (JSON metadata + blob files, atomic writes)
               ├─► restore      (rebuild clipboard formats from an item)
-              ├─► popup        (main history window, custom painted)
-              ├─► settings_win (settings dialog window)
-              └─► theme        (palette, fonts, DPI metrics)
+              ├─► popup        (main history window, custom painted, drag-to-resize)
+              ├─► settings_win (settings window, custom painted)
+              ├─► tutorial     (first-run walkthrough)
+              ├─► winv         (experimental Win+V keyboard hook, Windows-history backup)
+              └─► theme        (palette, fonts, DPI/size metrics)
+ui_draw.h ──► shared GDI+ helpers for settings_win and tutorial
 settings ──► util (JSON, UTF-8/16, hashing, atomic file IO)
 ```
 
@@ -75,7 +78,7 @@ Nothing is flattened to plain text: restore puts back **every captured format**
 * No global image cache; deleting an item frees its thumbnail immediately (RAII).
 * Blob files are content-hashed → identical copies share one file; reference-counted GC
   deletes blobs when no item references them.
-* History is bounded (`maxItems`, default **25** unpinned, plus pinned; image budget
+* History is bounded (`maxItems`, default **100** unpinned, plus pinned; image budget
   default 200 MB, pruned oldest-first).
 
 ## 6. Threading model
@@ -94,7 +97,7 @@ Nothing is flattened to plain text: restore puts back **every captured format**
 `%LOCALAPPDATA%\ClipVault\`:
 
 ```
-config.json   settings (tiny, written on OK in the Settings window)
+config.json   settings (tiny, written immediately when a setting changes)
 items.json    metadata for all items (text previews, hashes, paths, flags)
 blobs\        content-addressed payloads: {hash}.png/.jpg/.rtf/.html/.txt
 ```
@@ -123,8 +126,8 @@ close), footer (shortcut hint + `visible/total` counter), keyboard model
 at zero, which is the point of the app.
 
 Global hotkey: `RegisterHotKey` (default **Ctrl+Shift+V**; fully configurable in Settings;
-Win+V deliberately avoided — it is owned by the OS clipboard history and is unreliable to
-intercept). Selecting an item writes the formats back to the clipboard, hides the popup,
+Win+V cannot be registered because the shell owns it; an opt-in, experimental keyboard hook
+in `winv.cpp` can answer it instead, see §10). Selecting an item writes the formats back to the clipboard, hides the popup,
 restores focus to the previous window and (optionally) sends Ctrl+V. If restoration fails
 (missing blob / locked clipboard) the popup stays open and the clipboard is left untouched —
 no auto-paste of stale data.
@@ -207,8 +210,8 @@ theme (Windows 11; standard caption on Windows 10).
   effect — the app contains no networking) are **preserved byte-faithfully** and written back
   on every save. Nothing in a user's config is silently dropped.
 * A config file without an explicit `firstRun` key belongs to an existing user: the
-  first-run balloon does not replay after an upgrade.
-* Keys absent from an old config fall back to current defaults (Dark theme, compact rows)
+  the first-run tutorial does not replay after an upgrade.
+* Keys absent from an old config fall back to current defaults (Rose theme, compact rows)
   — that is a design default, not a lost setting.
 * A malformed or unparsable config is ignored (defaults apply); the file itself is not
   deleted or rewritten until the user saves settings.
@@ -231,8 +234,15 @@ theme (Windows 11; standard caption on Windows 10).
 * Apps using **delayed rendering** can make `GetClipboardData` block briefly while they
   render; a hung clipboard owner can block `OpenClipboard` — handled with a bounded
   retry loop, never crashes, and failure simply skips the item.
-* **Win+V** is owned by the OS clipboard history; registering it only works when that
-  feature is disabled, so the default hotkey is Ctrl+Shift+V (configurable).
+* **Win+V** is owned by the OS clipboard history: `RegisterHotKey` fails with
+  `ERROR_HOTKEY_ALREADY_REGISTERED` even when that history is switched off. The default
+  hotkey is therefore Ctrl+Shift+V (configurable). The optional "Open ClipVault with Win+V"
+  setting installs a `WH_KEYBOARD_LL` hook that swallows plain Win+V, opens the popup and
+  injects an unassigned key (VK 0xE8, tagged with a marker the hook ignores) so releasing
+  the Win key does not open the Start menu. The hook exists only while the setting is on.
+  A second setting can switch off Windows' own history (`HKCU\Software\Microsoft\Clipboard\EnableClipboardHistory`) after saving a restorable `.reg` backup; the installer restores
+  it on uninstall. The hook's decision logic and the backup/restore are unit-tested; it is
+  labelled experimental because it has not been exercised on every Windows build.
 * Windows does not deliver clipboard-change notifications with the source window for
   *some* apps (owner is NULL) — the source app shows as empty then.
 * Image restore targets 32-bit BGRA DIBs; extremely old 16-color clipboard payloads are
@@ -244,10 +254,15 @@ theme (Windows 11; standard caption on Windows 10).
 ## Project layout
 
 ```
-CMakeLists.txt  build.bat  README.md  DESIGN.md
-resources/  app.rc  app.manifest  app.ico (generated by tools/gen_icon)
+CMakeLists.txt  build.bat  README.md  DESIGN.md  LICENSE
+resources/  app.rc  app.manifest  manifest_only.rc  app.ico (generated by tools/gen_icon)
 tools/      gen_icon.cpp (ICO generator, no external deps)
 src/        main.cpp app.{h,cpp} capture.{h,cpp} restore.{h,cpp} imaging.{h,cpp}
             history.{h,cpp} storage.{h,cpp} settings.{h,cpp} theme.{h,cpp}
-            util.{h,cpp} popup.{h,cpp} settings_window.{h,cpp}
+            util.{h,cpp} popup.{h,cpp} settings_window.{h,cpp} tutorial.{h,cpp}
+            winv.{h,cpp} ui_draw.h
+tests/      test_core.cpp (unit tests: GC, DIB bounds, history, storage, config, JSON, themes, Win+V)
+installer/  ClipVault.iss (Inno Setup), package.ps1 (setup + portable zip + checksums)
+.github/    workflows/release.yml (build, test, publish a release on a v*.*.* tag)
+scripts/    test.ps1 (smoke test on a throwaway data folder), sta_image.ps1, sta_rtf.ps1
 ```

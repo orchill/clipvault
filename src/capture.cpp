@@ -249,8 +249,6 @@ CaptureResult CaptureClipboard() {
         // zero dims = malformed payload; >64 MP = decompression bomb: try the DIB
         if (pw > 0 && ph > 0 && (long long)pw * ph <= 64'000'000) {
           r.pngBytes = std::move(png);
-          r.imgW = pw;
-          r.imgH = ph;
           r.contentSize = r.pngBytes.size();
           got = true;
         }
@@ -278,8 +276,6 @@ CaptureResult CaptureClipboard() {
             if (off < sz && need <= (unsigned long long)(sz - off)) {
               r.dibHeader.assign((u8*)base, (u8*)base + off);
               r.dibBits.assign((u8*)base + off, (u8*)base + sz);
-              r.imgW = (int)bw;
-              r.imgH = (int)bh;
               if (hdr->biSize == sizeof(BITMAPV5HEADER)) {
                 const BITMAPV5HEADER* v5 = (const BITMAPV5HEADER*)hdr;
                 r.dibHasAlpha = v5->bV5AlphaMask != 0;

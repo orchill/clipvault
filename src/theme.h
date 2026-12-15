@@ -44,7 +44,6 @@ struct UiCtx {
   int chipsH = 0;
   int footerH = 0;
   int headerH = 0;           // app header strip
-  int thumb = 0;             // thumbnail box px
   int rad = 0;               // control radius (6 dip)
   int radCard = 0;           // card / panel radius (12 dip)
   int width = 0;             // popup default width
@@ -65,11 +64,7 @@ enum IconGlyph {
   GLYPH_PICTURE = 0xE8B9,
   GLYPH_CODE = 0xE943,
   GLYPH_FOLDER = 0xE8B7,
-  GLYPH_COPY = 0xE8C8,
-  GLYPH_EMOJI = 0xE76E,
   GLYPH_HISTORY = 0xE81C,
-  GLYPH_PAUSE = 0xE769,
-  GLYPH_CLEAR = 0xE894,
 };
 
 COLORREF Mix(COLORREF a, COLORREF b, int pctB);  // blend for pseudo-alpha on GDI fills

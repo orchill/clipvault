@@ -12,7 +12,6 @@ constexpr UINT WM_APP_IMAGE_READY = WM_APP + 1;  // lParam = ImageResult* (heap;
 constexpr UINT WM_APP_TRAY = WM_APP + 2;         // tray icon callbacks
 constexpr UINT WM_APP_KEY = WM_APP + 3;          // wParam = KeyCmd from search edit
 constexpr UINT WM_APP_SHOWPOPUP = WM_APP + 4;    // second instance / tray
-constexpr UINT WM_APP_SETTINGS_SAVED = WM_APP + 5;
 constexpr UINT WM_APP_OPENSETTINGS = WM_APP + 6;
 // automation-only: requires this magic in lParam so stray window messages
 // in the WM_APP range can never open the settings window
@@ -46,8 +45,7 @@ struct App {
   u64 lastSelfTs = 0;
   i64 nextId = 1;
 
-  HWND prevWindow = nullptr;  // focus restore targets
-  HWND prevFocus = nullptr;
+  HWND prevWindow = nullptr;  // focus restore target
   u64 deactivatedByTrayAt = 0;  // tick when a tray click deactivated (hid) the popup
   void* popup = nullptr;      // PopupState* (opaque, owned by popup.cpp)
 

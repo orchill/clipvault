@@ -1,9 +1,7 @@
 #include "util.h"
 
-#include <shellapi.h>
 #include <shlobj.h>
 
-#include <algorithm>
 #include <cstdio>
 
 namespace cv {
@@ -162,7 +160,10 @@ wstring ExePath() {
 
 static void EnsureDir(const wstring& dir) { CreateDirectoryW(dir.c_str(), nullptr); }
 
-wstring DataDir() {
+// The data root is resolved once (environment lookup + shell known-folder call are not
+// free and this runs on every blob access); the directories themselves are still
+// re-created on each call so a folder deleted while the app runs does not break saving.
+static wstring ResolveDataRoot() {
   // Test/portable hook: CLIPVAULT_DATA_DIR redirects the data root so tests run
   // hermetically instead of touching the real %LOCALAPPDATA%\ClipVault.
   wchar_t env[MAX_PATH];
@@ -170,8 +171,6 @@ wstring DataDir() {
   if (n > 0 && n < MAX_PATH) {
     wstring dir(env, n);
     while (!dir.empty() && (dir.back() == L'\\' || dir.back() == L'/')) dir.pop_back();
-    EnsureDir(dir);
-    EnsureDir(dir + L"\\blobs");
     return dir;
   }
   PWSTR raw = nullptr;
@@ -182,7 +181,11 @@ wstring DataDir() {
   } else {
     base = L"C:\\ProgramData";
   }
-  wstring dir = base + L"\\ClipVault";
+  return base + L"\\ClipVault";
+}
+
+wstring DataDir() {
+  static const wstring dir = ResolveDataRoot();
   EnsureDir(dir);
   wstring blobs = dir + L"\\blobs";
   EnsureDir(blobs);
@@ -190,18 +193,6 @@ wstring DataDir() {
 }
 
 wstring BlobDir() { return DataDir() + L"\\blobs"; }
-
-std::vector<u8> ReadResource(int id, const wchar_t* type) {
-  HRSRC rc = FindResourceW(nullptr, MAKEINTRESOURCEW(id), type);
-  if (!rc) return {};
-  HGLOBAL h = LoadResource(nullptr, rc);
-  if (!h) return {};
-  const void* p = LockResource(h);
-  DWORD sz = SizeofResource(nullptr, rc);
-  if (!p || !sz) return {};
-  const u8* bp = (const u8*)p;
-  return std::vector<u8>(bp, bp + sz);
-}
 
 // ---------------- JSON ----------------
 string Json::dump() const {

@@ -24,10 +24,10 @@ if defined VS (
     call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul
     if not exist build mkdir build
     rc /nologo /fo build\app.res resources\app.rc || exit /b 1
-    cl /nologo /utf-8 /std:c++20 /O2 /EHsc /W4 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ^
+    cl /nologo /Fobuild\ /utf-8 /std:c++20 /O2 /EHsc /W4 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ^
        src\*.cpp build\app.res /link /SUBSYSTEM:WINDOWS /OUT:ClipVault.exe ^
        /MANIFEST:EMBED /MANIFESTINPUT:resources\app.manifest ^
-       gdi32.lib user32.lib shell32.lib advapi32.lib comctl32.lib dwmapi.lib uxtheme.lib gdiplus.lib ole32.lib
+       gdi32.lib user32.lib shell32.lib advapi32.lib comctl32.lib dwmapi.lib gdiplus.lib ole32.lib
     exit /b %errorlevel%
   )
 )
@@ -43,6 +43,6 @@ windres resources\manifest_only.rc -O coff -o build\default-manifest.o || exit /
 g++ -std=c++20 -O2 -Wall -Wextra -Wno-unused-parameter -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -DNOMINMAX -D_CRT_SECURE_NO_WARNINGS -municode -mwindows -Bbuild ^
   src\*.cpp build\app_res.o ^
   -o ClipVault.exe ^
-  -lgdiplus -ldwmapi -lcomctl32 -luxtheme -lshell32 -ladvapi32 -luuid -lole32 -static -static-libgcc -static-libstdc++ -s || exit /b 1
+  -lgdiplus -ldwmapi -lcomctl32 -lshell32 -ladvapi32 -luuid -lole32 -static -static-libgcc -static-libstdc++ -s || exit /b 1
 echo Built ClipVault.exe
 endlocal

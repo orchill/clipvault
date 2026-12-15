@@ -424,7 +424,6 @@ void Build() {
 // ---------------------------------------------------------------- painting
 
 void DrawSwatch(Gdiplus::Graphics& gr, const RECT& c, int mode, const Theme& cur) {
-  Gdiplus::SolidBrush fill(Gc(0));
   int w = c.right - c.left, h = c.bottom - c.top;
   if (mode == (int)ThemeMode::System) {  // half dark, half light
     Theme d = BuildTheme((int)ThemeMode::Dark), l = BuildTheme((int)ThemeMode::Light);
@@ -885,8 +884,6 @@ LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 }
 
 }  // namespace
-
-bool IsSettingsWindowOpen() { return g.hwnd != nullptr; }
 
 void SettingsWindowRefresh() {
   if (!g.hwnd) return;

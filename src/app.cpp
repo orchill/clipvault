@@ -6,8 +6,6 @@
 #include "settings_window.h"
 #include "winv.h"
 
-#include <objidl.h>
-#include <gdiplus.h>
 #include <shellapi.h>
 
 #include <cstdio>
@@ -94,6 +92,7 @@ void App::Shutdown() {
   if (done) return;
   done = true;
   WinVHookRemove();
+  PopupHidePreview();  // release its GDI+ bitmap while GDI+ is still running
   ImagingStop();
   Settings& s = Settings::I();
   if (s.clearOnExit) history.ClearAll();
@@ -182,12 +181,6 @@ void App::TogglePopup() {
 void App::ShowPopup() {
   // remember where the user was so Enter can paste back into it
   prevWindow = GetForegroundWindow();
-  prevFocus = prevWindow;
-  GUITHREADINFO gti{};
-  gti.cbSize = sizeof(gti);
-  if (prevWindow && GetGUIThreadInfo(GetWindowThreadProcessId(prevWindow, nullptr), &gti) &&
-      gti.hwndFocus)
-    prevFocus = gti.hwndFocus;
 
   // reset transient state for a fresh view (search + selection)
   PopupReset();
@@ -339,8 +332,7 @@ void App::OnClipboardUpdate() {
   int status = history.Add(std::move(it));
   ALOG("Add status=%d", status);
   if (status < 0) return;
-  history.EnforceImageBudget((u64)s.maxImageMB << 20);
-  SchedulePersist();
+  SchedulePersist();  // only images count against the image budget (checked in OnImageReady)
   PopupRefresh();
 }
 
@@ -611,10 +603,6 @@ LRESULT AppWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (!(justClosed && !IsWindowVisible(a.hwndMain))) a.TogglePopup();
       }
       else if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) ShowTrayMenu(hwnd);
-      return 0;
-
-    case WM_APP_SETTINGS_SAVED:
-      a.ApplySettingsChanged();
       return 0;
 
     case WM_APP_OPENSETTINGS:

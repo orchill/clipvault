@@ -90,7 +90,7 @@ bool Settings::Load() {
   if (popupW < 280 || popupW > 3000) popupW = 0;
   if (popupH < 280 || popupH > 3000) popupH = 0;
   // Migration: an existing config without an explicit firstRun flag belongs
-  // to an existing user — never replay the first-run balloon after an upgrade.
+  // to an existing user — never replay the first-run tutorial after an upgrade.
   if (const Json* fr = j.get(L"firstRun"))
     firstRun = fr->asBool(firstRun);
   else

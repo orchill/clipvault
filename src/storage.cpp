@@ -102,11 +102,11 @@ bool Storage::Load(History& hist) {
     return false;
   }
 
-  const Json* itemsArr = root.get(L"items");
-  if (!itemsArr || itemsArr->t != Json::ARR) return false;  // not a history file
+  const Json* arr = root.get(L"items");
+  if (!arr || arr->t != Json::ARR) return false;  // not a history file
 
   std::vector<Item> loaded;
-  if (const Json* arr = root.get(L"items"); arr && arr->t == Json::ARR) {
+  {
     for (auto& v : arr->a) {
       Item it;
       if (ParseItem(v, it)) {

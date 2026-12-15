@@ -40,7 +40,7 @@ target_compile_definitions(ClipVault PRIVATE
 
 # inbox system libraries only — no third-party dependencies
 target_link_libraries(ClipVault PRIVATE
-  gdi32 user32 shell32 advapi32 comctl32 dwmapi uxtheme gdiplus
+  gdi32 user32 shell32 advapi32 comctl32 dwmapi gdiplus
 )
 
 if (MSVC)

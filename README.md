@@ -27,9 +27,10 @@ The executables are not code-signed yet, so Windows SmartScreen may show a warni
 - **Search as you type** plus filters: All / Text / Images / Pinned
 - **Pin** the entries you use often — pinned items never age out
 - **Duplicate handling** — copying the same thing again moves it to the top
-- **Large image preview** on hover, with *Open in Photos* / *Open with…* / *Open file location*
+- **Large image preview** on hover; right-click an image for *Open image*
+- **Resizable** — drag any edge or corner of the list to make it bigger or smaller (it remembers), or pick Small / Normal / Large / Extra large under Settings → Size to scale everything
 - **Simple and easy to start** — a short skippable tutorial on first launch, a handful of settings, and eight themes (Rose by default; Sage, Lavender, Sky, Apricot, Dark, Light, or match Windows) with 4.5:1 text contrast
-- **System tray** integration: open, pause monitoring, clear history, start with Windows
+- **System tray** integration: open, pause monitoring, paste-on-Enter, start with Windows, clear history
 
 ## Using Win+V (experimental)
 
@@ -38,7 +39,9 @@ Windows keeps the `Win+V` shortcut for its own clipboard history, so an app cann
 - **Open ClipVault with Win+V** — ClipVault watches the keyboard with a low-level keyboard hook, catches `Win+V` before Windows does, and opens itself instead. Nothing in Windows is changed. Some antivirus programs report any keyboard hook as suspicious, which is why it is off by default.
 - **Turn off Windows' own clipboard history** — flips the same switch as *Settings → System → Clipboard* (`HKCU\Software\Microsoft\Clipboard\EnableClipboardHistory`). Before changing it, ClipVault saves your current value to `%LOCALAPPDATA%\ClipVault\windows-clipboard-backup.reg`; double-click that file to undo it by hand, turn the switch off in ClipVault, or uninstall ClipVault (the uninstaller restores it).
 
-Both are reversible, and neither touches system files. Only plain `Win+V` is handled; `Win+Shift+V`, `Ctrl+Win+V` and similar combinations are left to other programs. It is experimental: it has been unit-tested but not on every Windows build, so make sure you are comfortable undoing the change before you try it.
+If you would rather not use a built-in keyboard hook, PowerToys works too: install it, open *Keyboard Manager → Remap a shortcut*, and map `Win + V` to `Ctrl + Shift + V` (or whatever shortcut you chose for ClipVault). PowerToys is a signed Microsoft program, so antivirus tools do not flag it, and removing the remap restores Windows' own `Win+V`.
+
+Both built-in switches are reversible, and neither touches system files. Only plain `Win+V` is handled; `Win+Shift+V`, `Ctrl+Win+V` and similar combinations are left to other programs. It is experimental: it has been unit-tested but not on every Windows build, so make sure you are comfortable undoing the change before you try it.
 
 ## Privacy
 
@@ -48,7 +51,7 @@ Everything stays on your machine. ClipVault contains **no networking code at all
 
 - **0% CPU while idle** — event-driven, no polling, no background scanning
 - **Low, fixed memory** — text previews are capped, images live on disk, only small thumbnails stay in RAM
-- **~1 MB executable** — statically linked, no runtime dependencies, no installer
+- **~1 MB executable** — statically linked, no runtime dependencies
 - Disk writes are debounced and deduplicated — identical copies share one file
 
 ## Building
@@ -59,10 +62,10 @@ You need Windows 10 (1607+) or 11, and either Visual Studio Build Tools (C++ wor
 build.bat
 ```
 
-or with CMake:
+or with CMake (Ninja + MinGW shown; with Visual Studio's default generator the binaries land in `build\Release\`):
 
 ```bat
-cmake -S . -B build
+cmake -S . -B build -G Ninja
 cmake --build build
 ```
 
@@ -90,7 +93,14 @@ build\test_core.exe
 
 ![settings](screenshots/settings.png)
 
-Theme, density, hotkey, history limits, image storage budget, app exclusions and more — organized into General, Appearance, History & Storage, Privacy and About.
+Settings is one short window with changes applied immediately:
+
+- **General** — the shortcut, start with Windows, paste when you press Enter, remember history after restart
+- **Appearance** — theme (Rose by default; Sage, Lavender, Sky, Apricot, Dark, Light or match Windows) and Size
+- **Windows+V (experimental)** — see above
+- **Privacy** — apps to ignore (e.g. a password manager) and Clear history
+
+*How it works* replays the first-run tutorial. Less common options — history size (100 by default), image storage limit, duplicate handling, auto-clean, row density, image preview, tray icon, start hidden and clear-on-exit — have sensible defaults and live in `config.json`; *Open settings file* opens it.
 
 ## Notes
 

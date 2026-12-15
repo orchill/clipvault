@@ -146,8 +146,8 @@ Theme BuildTheme(int themeMode) {
 }
 
 // `px` is the CSS-style pixel size at 96 dpi (the guide's type scale is in px).
-static HFONT MakeFont(const wchar_t* face, int px, int weight, int dpi, bool italic = false) {
-  return CreateFontW(-MulDiv(px, dpi, 96), 0, 0, 0, weight, italic ? TRUE : FALSE, FALSE,
+static HFONT MakeFont(const wchar_t* face, int px, int weight, int dpi) {
+  return CreateFontW(-MulDiv(px, dpi, 96), 0, 0, 0, weight, FALSE, FALSE,
                      FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                      CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face);
 }
@@ -212,7 +212,6 @@ void UiCtx::ApplyDpi(HWND hwnd, int themeMode) {
   chipsH = S(32);
   footerH = S(32);
   headerH = S(44);
-  thumb = S(40);
   rad = S(6);
   radCard = S(12);
   // popup size: the default, or what the user last dragged it to (stored unscaled)

@@ -16,7 +16,6 @@ struct CaptureResult {
   std::vector<u8> pngBytes;
   std::vector<u8> dibHeader;
   std::vector<u8> dibBits;
-  int imgW = 0, imgH = 0;
   bool dibHasAlpha = false;
 
   std::vector<wstring> files;  // CF_HDROP names

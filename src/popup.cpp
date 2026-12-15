@@ -29,6 +29,7 @@ struct PopupState {
   int chip = 0;    // 0 All, 1 Text, 2 Images, 3 Pinned
   wstring search, searchLower;
   RECT rcHeader{}, rcSearch{}, rcChips{}, rcList{}, rcFooter{}, rcGear{}, rcClose{};
+  RECT rcChip[4]{};  // the four filter chips, computed once in Layout()
   int rowH = 0;
   bool dragScroll = false;
   int dragY0 = 0, dragScroll0 = 0;
@@ -205,6 +206,23 @@ void Layout(HWND hwnd) {
   s.rcFooter = {0, h - u.footerH, w, h};
   s.rcList = {0, y, w, h - u.footerH};
   s.visibleRows = s.rowH ? (s.rcList.bottom - s.rcList.top) / s.rowH : 1;
+
+  // filter chips: one set of rectangles used for both painting and clicking
+  {
+    static const wchar_t* const labels[4] = {L"All", L"Text", L"Images", L"Pinned"};
+    HDC mdc = GetDC(hwnd);
+    HFONT old = (HFONT)SelectObject(mdc, u.hUi);
+    int cx = s.rcChips.left;
+    for (int k = 0; k < 4; k++) {
+      SIZE sz;
+      GetTextExtentPoint32W(mdc, labels[k], (int)wcslen(labels[k]), &sz);
+      int cw = sz.cx + u.S(24);
+      s.rcChip[k] = {cx, s.rcChips.top, cx + cw, s.rcChips.bottom};
+      cx += cw + u.S(8);
+    }
+    SelectObject(mdc, old);
+    ReleaseDC(hwnd, mdc);
+  }
 
   // search edit sits inside the search panel, right of the magnifier glyph
   int glyphW = u.S(36);
@@ -442,18 +460,11 @@ void Paint(HWND hwnd) {
 
   // filter chips: active = accent fill with accent-text label
   {
-    const wchar_t* labels[4] = {L"All", L"Text", L"Images", L"Pinned"};
-    int cx = s.rcChips.left;
+    static const wchar_t* const labels[4] = {L"All", L"Text", L"Images", L"Pinned"};
     for (int k = 0; k < 4; k++) {
-      HFONT old = (HFONT)SelectObject(dc, u.hUi);
-      SIZE sz;
-      GetTextExtentPoint32W(dc, labels[k], (int)wcslen(labels[k]), &sz);
-      SelectObject(dc, old);
-      int cw = sz.cx + u.S(24);
-      int chh = s.rcChips.bottom - s.rcChips.top;
-      int cy = s.rcChips.top;
+      const RECT& cr = s.rcChip[k];
       bool active = k == s.chip;
-      auto chipPath = RoundPath(cx, cy, cw, chh, u.rad);
+      auto chipPath = RoundPath(cr.left, cr.top, cr.right - cr.left, cr.bottom - cr.top, u.rad);
       Gdiplus::SolidBrush chipBrush(Gcol(active ? t.accent : t.chipIdle));
       g.FillPath(&chipBrush, chipPath.get());
       Gdiplus::Pen chipPen(Gcol(active ? t.accent : t.sep), 1.0f);
@@ -461,10 +472,9 @@ void Paint(HWND hwnd) {
       HFONT of = (HFONT)SelectObject(dc, active ? u.hUiBold : u.hUi);
       SetBkMode(dc, TRANSPARENT);
       SetTextColor(dc, active ? t.chipText : t.textDim);
-      RECT rcTxt = {cx, cy, cx + cw, cy + chh};
+      RECT rcTxt = cr;
       DrawTextW(dc, labels[k], -1, &rcTxt, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
       SelectObject(dc, of);
-      cx += cw + u.S(8);
     }
   }
 
@@ -600,7 +610,6 @@ bool InRect(const RECT& r, int x, int y) {
 HWND g_hwndPreview = nullptr;                 // borderless topmost preview window
 std::unique_ptr<Gdiplus::Bitmap> g_previewBmp;  // decoded full image, only while shown
 int g_previewRow = -1;                        // view index being previewed / pending
-i64 g_previewId = 0;                          // item id the pending preview is for
 
 LRESULT CALLBACK PreviewProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
   switch (msg) {
@@ -643,7 +652,6 @@ void HidePreview() {
   App& a = A();
   if (a.hwndMain) KillTimer(a.hwndMain, TIMER_PREVIEW);
   g_previewRow = -1;
-  g_previewId = 0;
   if (g_hwndPreview && IsWindowVisible(g_hwndPreview)) ShowWindow(g_hwndPreview, SW_HIDE);
   g_previewBmp.reset();
 }
@@ -727,7 +735,6 @@ void UpdatePreviewIntent(HWND hwnd, int row) {
   if (row == g_previewRow) return;  // already pending or showing for this row
   HidePreview();
   g_previewRow = row;
-  g_previewId = s.view[row]->id;
   SetTimer(hwnd, TIMER_PREVIEW, 1500, nullptr);
 }
 
@@ -740,23 +747,10 @@ void PreviewTimerFired(HWND hwnd) {
 }
 
 // returns chip index or -1
-int ChipAt(PopupState& s, int x) {
-  UiCtx& u = A().ui;
-  HDC dc = GetDC(A().hwndMain);
-  const wchar_t* labels[4] = {L"All", L"Text", L"Images", L"Pinned"};
-  int cx = s.rcChips.left;
-  int hit = -1;
-  for (int k = 0; k < 4; k++) {
-    HFONT old = (HFONT)SelectObject(dc, u.hUi);
-    SIZE sz;
-    GetTextExtentPoint32W(dc, labels[k], (int)wcslen(labels[k]), &sz);
-    SelectObject(dc, old);
-    int cw = sz.cx + u.S(22);
-    if (x >= cx && x < cx + cw) { hit = k; break; }
-    cx += cw + u.S(6);
-  }
-  ReleaseDC(A().hwndMain, dc);
-  return hit;
+int ChipAt(PopupState& s, int x, int y) {
+  for (int k = 0; k < 4; k++)
+    if (InRect(s.rcChip[k], x, y)) return k;
+  return -1;
 }
 
 void InvalidateRow(HWND hwnd, PopupState& s, int idx) {
@@ -981,8 +975,8 @@ static LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         SetCapture(hwnd);
         return 0;
       }
-      int chip = ChipAt(s, x);
-      if (chip >= 0 && InRect(s.rcChips, x, y)) {
+      int chip = ChipAt(s, x, y);
+      if (chip >= 0) {
         s.chip = chip;
         RebuildView();
         InvalidateRect(hwnd, nullptr, FALSE);

@@ -92,7 +92,7 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
     ImageResult* res = new ImageResult();
     res->thumbOnly = true;
     res->item = std::move(job->item);
-    PostMessageW(g_notify, g_msg, 0, (LPARAM)res);
+    if (!PostMessageW(g_notify, g_msg, 0, (LPARAM)res)) delete res;  // window gone: do not leak
     return;
   }
 
@@ -149,9 +149,10 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
     base = BlobDir() + L"\\" + Utf8ToUtf16(HashToHex(it.hash));
 
     Gdiplus::Bitmap wrapped(w, h, w * 4, PixelFormat32bppARGB, bgra.data());
-    CLSID pngClsid, jpgClsid;
-    bool havePng = GetEncoderClsid(L"image/png", &pngClsid);
-    bool haveJpg = GetEncoderClsid(L"image/jpeg", &jpgClsid);
+    // encoder ids never change: look them up once (this only runs on the worker thread)
+    static CLSID pngClsid, jpgClsid;
+    static const bool havePng = GetEncoderClsid(L"image/png", &pngClsid);
+    static const bool haveJpg = GetEncoderClsid(L"image/jpeg", &jpgClsid);
 
     bool saved = FindStoredImage(it);  // never overwrite or delete a shared blob
     if (!saved && havePng) {
@@ -190,7 +191,7 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
 
   ImageResult* res = new ImageResult();
   res->item = std::move(job->item);
-  PostMessageW(g_notify, g_msg, 0, (LPARAM)res);
+  if (!PostMessageW(g_notify, g_msg, 0, (LPARAM)res)) delete res;  // window gone: do not leak
 }
 
 void WorkerLoop() {
@@ -352,24 +353,6 @@ bool DibToBgra(const std::vector<u8>& header, const std::vector<u8>& bits, bool 
   if (hdst) DeleteObject(hdst);
   if (hsrc) DeleteObject(hsrc);
   return ok;
-}
-
-void* MakeThumb(const std::vector<u8>& bgra, int w, int h, int boxPx, int /*dpi*/) {
-  if (bgra.empty() || w <= 0 || h <= 0) return nullptr;
-  Gdiplus::Bitmap wrapped(w, h, w * 4, PixelFormat32bppARGB, (BYTE*)bgra.data());
-  Gdiplus::Bitmap* t = new Gdiplus::Bitmap(boxPx, boxPx, PixelFormat32bppARGB);
-  Gdiplus::Graphics g(t);
-  g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-  Gdiplus::Rect dst(0, 0, boxPx, boxPx);
-  if (w > h) {
-    int tw = boxPx * w / h;
-    dst = Gdiplus::Rect((boxPx - tw) / 2, 0, tw, boxPx);
-  } else if (h > w) {
-    int th = boxPx * h / w;
-    dst = Gdiplus::Rect(0, (boxPx - th) / 2, boxPx, th);
-  }
-  g.DrawImage(&wrapped, dst, 0, 0, w, h, Gdiplus::UnitPixel);
-  return t;
 }
 
 u64 PixelHash(const void* bgra, int w, int h, int stride) {

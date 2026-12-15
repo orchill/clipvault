@@ -1,8 +1,14 @@
 ﻿# test.ps1 - automated smoke/perf tests for ClipVault.
+# Runs the app against a throwaway data folder (CLIPVAULT_DATA_DIR), never your real
+# history. It does use the real Windows clipboard while it runs, so do not copy
+# anything you care about until it finishes.
 param([string]$Root = (Split-Path -Parent $PSScriptRoot))
 $ErrorActionPreference = "Stop"
 $exe = Join-Path $Root "ClipVault.exe"
-$data = Join-Path $env:LOCALAPPDATA "ClipVault"
+$data = Join-Path ([IO.Path]::GetTempPath()) "clipvault_smoketest"
+if (Test-Path $data) { Remove-Item $data -Recurse -Force }
+New-Item -ItemType Directory -Force $data | Out-Null
+$env:CLIPVAULT_DATA_DIR = $data
 $shots = Join-Path $Root "build"
 
 Add-Type @"
@@ -37,8 +43,6 @@ public class W {
 "@
 
 if (-not (Test-Path $exe)) { throw "exe not found: $exe" }
-if (Test-Path "$data\items.json") { Remove-Item "$data\items.json" -Force }
-if (Test-Path "$data\blobs") { Remove-Item "$data\blobs\*" -Force }
 
 Write-Host "== 1. launch =="
 $proc = Start-Process -FilePath $exe -PassThru -WindowStyle Hidden
@@ -162,4 +166,5 @@ Write-Host ("  post-restart WS={0:N1} MB" -f ($proc.WorkingSet64/1MB))
 
 Write-Host "== 9. clean exit =="
 $proc.Kill(); $proc.WaitForExit()
+Remove-Item $data -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host "ALL TESTS PASSED"
