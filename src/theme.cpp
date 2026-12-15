@@ -177,7 +177,9 @@ void UiCtx::ApplyDpi(HWND hwnd, int themeMode) {
     dpiX = (UINT)GetDeviceCaps(dc, LOGPIXELSX);
     ReleaseDC(hwnd, dc);
   }
-  dpi = (int)dpiX;
+  // the user's "Size" setting scales the whole UI on top of the system DPI
+  // (S(), fonts and the window sizes all derive from `dpi`)
+  dpi = (int)MulDiv((int)dpiX, Settings::I().uiScale, 100);
 
   th = BuildTheme(themeMode);
 
@@ -213,8 +215,9 @@ void UiCtx::ApplyDpi(HWND hwnd, int themeMode) {
   thumb = S(40);
   rad = S(6);
   radCard = S(12);
-  width = S(440);
-  height = S(560);
+  // popup size: the default, or what the user last dragged it to (stored unscaled)
+  width = S(Settings::I().popupW > 0 ? Settings::I().popupW : 440);
+  height = S(Settings::I().popupH > 0 ? Settings::I().popupH : 560);
 }
 
 }  // namespace cv

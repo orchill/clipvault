@@ -33,6 +33,9 @@ struct PopupState {
   bool dragScroll = false;
   int dragY0 = 0, dragScroll0 = 0;
   bool trackMouse = false;
+  int resizeEdges = 0;  // while dragging an edge/corner: EDGE_* bits
+  POINT resizeStart{};  // cursor (screen) when the drag began
+  RECT resizeRect{};    // window rect when the drag began
   int visibleRows = 1;
   int totalRowsPx = 0;
 };
@@ -40,6 +43,77 @@ struct PopupState {
 PopupState* S() {
   if (!A().popup) A().popup = new PopupState();
   return (PopupState*)A().popup;
+}
+
+// ---------------- resizing (drag any edge or corner) ----------------
+enum { EDGE_L = 1, EDGE_T = 2, EDGE_R = 4, EDGE_B = 8 };
+
+// which edge(s) of the popup the client point (x, y) is on; 0 = not on an edge
+int EdgeAt(HWND hwnd, int x, int y) {
+  RECT rc;
+  GetClientRect(hwnd, &rc);
+  UiCtx& u = A().ui;
+  int b = u.S(4), c = u.S(12);  // edge thickness, corner grab size
+  int e = 0;
+  if (x < b) e |= EDGE_L;
+  else if (x >= rc.right - b) e |= EDGE_R;
+  if (y < b) e |= EDGE_T;
+  else if (y >= rc.bottom - b) e |= EDGE_B;
+  if (!(e & (EDGE_L | EDGE_R)) && (y < c || y >= rc.bottom - c) && (e & (EDGE_T | EDGE_B))) {
+    // along the top/bottom edge near a corner: grab the corner
+    if (x < c) e |= EDGE_L;
+    else if (x >= rc.right - c) e |= EDGE_R;
+  }
+  if (!(e & (EDGE_T | EDGE_B)) && (e & (EDGE_L | EDGE_R)) && (y < c || y >= rc.bottom - c))
+    e |= (y < c) ? EDGE_T : EDGE_B;
+  return e;
+}
+
+LPCWSTR EdgeCursor(int e) {
+  if (e == (EDGE_L | EDGE_T) || e == (EDGE_R | EDGE_B)) return IDC_SIZENWSE;
+  if (e == (EDGE_R | EDGE_T) || e == (EDGE_L | EDGE_B)) return IDC_SIZENESW;
+  if (e & (EDGE_L | EDGE_R)) return IDC_SIZEWE;
+  if (e & (EDGE_T | EDGE_B)) return IDC_SIZENS;
+  return IDC_ARROW;
+}
+
+void DoResize(HWND hwnd, PopupState& s) {
+  UiCtx& u = A().ui;
+  POINT pt;
+  GetCursorPos(&pt);
+  int dx = pt.x - s.resizeStart.x, dy = pt.y - s.resizeStart.y;
+  RECT r = s.resizeRect;
+  if (s.resizeEdges & EDGE_L) r.left += dx;
+  if (s.resizeEdges & EDGE_R) r.right += dx;
+  if (s.resizeEdges & EDGE_T) r.top += dy;
+  if (s.resizeEdges & EDGE_B) r.bottom += dy;
+
+  // keep a usable size: at least 320 x 320 DIP, at most the monitor's work area
+  HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO mi{};
+  mi.cbSize = sizeof(mi);
+  GetMonitorInfoW(mon, &mi);
+  int minW = u.S(320), minH = u.S(320);
+  int maxW = mi.rcWork.right - mi.rcWork.left, maxH = mi.rcWork.bottom - mi.rcWork.top;
+  if (r.right - r.left < minW) { if (s.resizeEdges & EDGE_L) r.left = r.right - minW; else r.right = r.left + minW; }
+  if (r.bottom - r.top < minH) { if (s.resizeEdges & EDGE_T) r.top = r.bottom - minH; else r.bottom = r.top + minH; }
+  if (r.right - r.left > maxW) { if (s.resizeEdges & EDGE_L) r.left = r.right - maxW; else r.right = r.left + maxW; }
+  if (r.bottom - r.top > maxH) { if (s.resizeEdges & EDGE_T) r.top = r.bottom - maxH; else r.bottom = r.top + maxH; }
+  SetWindowPos(hwnd, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
+               SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+// the drag ended: remember the size (unscaled, so it follows the Size setting)
+void FinishResize(HWND hwnd) {
+  UiCtx& u = A().ui;
+  RECT wr;
+  GetWindowRect(hwnd, &wr);
+  Settings& st = Settings::I();
+  st.popupW = MulDiv(wr.right - wr.left, 96, u.dpi);
+  st.popupH = MulDiv(wr.bottom - wr.top, 96, u.dpi);
+  u.width = wr.right - wr.left;
+  u.height = wr.bottom - wr.top;
+  st.Save();
 }
 
 // ---------------- gdi+ helpers ----------------
@@ -820,6 +894,10 @@ static LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
       return 0;
 
     case WM_MOUSEMOVE: {
+      if (s.resizeEdges) {
+        DoResize(hwnd, s);
+        return 0;
+      }
       TrackHover(hwnd);
       int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
       if (s.dragScroll) {
@@ -884,6 +962,14 @@ static LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
 
     case WM_LBUTTONDOWN: {
       int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
+      if (int e = EdgeAt(hwnd, x, y)) {  // start resizing from an edge or corner
+        s.resizeEdges = e;
+        GetCursorPos(&s.resizeStart);
+        GetWindowRect(hwnd, &s.resizeRect);
+        HidePreview();
+        SetCapture(hwnd);
+        return 0;
+      }
       SetFocus(a.hwndEdit);
       // scrollbar?
       int listH = s.rcList.bottom - s.rcList.top;
@@ -967,6 +1053,12 @@ static LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
     }
 
     case WM_LBUTTONUP:
+      if (s.resizeEdges) {
+        s.resizeEdges = 0;
+        ReleaseCapture();
+        FinishResize(hwnd);
+        return 0;
+      }
       if (s.dragScroll) {
         s.dragScroll = false;
         ReleaseCapture();
@@ -1054,9 +1146,17 @@ static LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
       }
       return 0;
 
-    case WM_SETCURSOR:
-      SetCursor(LoadCursor(nullptr, IDC_ARROW));
+    case WM_SETCURSOR: {
+      int e = s.resizeEdges;
+      if (!e) {
+        POINT pt;
+        GetCursorPos(&pt);
+        ScreenToClient(hwnd, &pt);
+        e = EdgeAt(hwnd, pt.x, pt.y);
+      }
+      SetCursor(LoadCursor(nullptr, EdgeCursor(e)));
       return TRUE;
+    }
 
     default:
       // non-UI traffic (clipboard updates, hotkey, timers, tray, imaging) is

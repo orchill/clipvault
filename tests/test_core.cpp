@@ -8,6 +8,7 @@
 #include "../src/storage.h"
 #include "../src/theme.h"
 #include "../src/util.h"
+#include "../src/winv.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -730,6 +731,71 @@ static void testReviewFixes() {
   s.persist = true;
 }
 
+static void testWindowsHistory() {
+  printf("== experimental: Windows clipboard history backup/restore (scratch key) ==\n");
+  const wchar_t* key = L"Software\\ClipVaultTest\\Clipboard";
+  RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\ClipVaultTest");
+  std::wstring backup = (std::filesystem::temp_directory_path() / "clipvault_winhist_backup.reg").wstring();
+  DeleteFileQuiet(backup);
+
+  CHECK(ReadWindowsHistory(key) == -1);  // absent
+  // backup text is a real .reg file that restores the previous value
+  std::wstring on = BuildBackupReg(1, key), off = BuildBackupReg(0, key), gone = BuildBackupReg(-1, key);
+  CHECK(on.find(L"[HKEY_CURRENT_USER\\Software\\ClipVaultTest\\Clipboard]") != std::wstring::npos);
+  CHECK(on.find(L"\"EnableClipboardHistory\"=dword:00000001") != std::wstring::npos);
+  CHECK(off.find(L"=dword:00000000") != std::wstring::npos);
+  CHECK(gone.find(L"=-") != std::wstring::npos);  // "-" deletes the value
+
+  // previous value ON: backup is written first, then history is switched off
+  CHECK(WriteWindowsHistory(1, key) && ReadWindowsHistory(key) == 1);
+  int prev = 99;
+  CHECK(DisableWindowsHistory(backup, prev, key));
+  CHECK(prev == 1 && ReadWindowsHistory(key) == 0 && FileExistsW(backup));
+  std::vector<u8> raw;
+  CHECK(ReadAllBytes(backup, raw) && raw.size() > 2 && raw[0] == 0xFF && raw[1] == 0xFE);  // UTF-16LE BOM
+  CHECK(RestoreWindowsHistory(prev, backup, key));
+  CHECK(ReadWindowsHistory(key) == 1 && !FileExistsW(backup));
+
+  // previous value ABSENT: restoring puts it back to absent, not to 0 or 1
+  RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\ClipVaultTest");
+  CHECK(DisableWindowsHistory(backup, prev, key) && prev == -1 && ReadWindowsHistory(key) == 0);
+  CHECK(RestoreWindowsHistory(prev, backup, key) && ReadWindowsHistory(key) == -1);
+
+  // backup cannot be written -> nothing is changed
+  CHECK(WriteWindowsHistory(1, key));
+  CHECK(!DisableWindowsHistory(L"Z:\\no_such_dir\\nope.reg", prev, key));
+  CHECK(ReadWindowsHistory(key) == 1);
+  RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\ClipVaultTest");
+}
+
+static void testWinVDecision() {
+  printf("== experimental: Win+V hook decision logic (no real keys are sent) ==\n");
+  bool sw = false;
+  // plain V, no Win: untouched
+  CHECK(WinVDecide('V', true, false, 0, false, false, sw) == WinVAction::Pass && !sw);
+  // Win+V: swallowed and ClipVault opens
+  CHECK(WinVDecide('V', true, false, 0, true, false, sw) == WinVAction::SwallowAndOpen && sw);
+  // key repeats of the same press: swallowed, but do NOT open again
+  CHECK(WinVDecide('V', true, false, 0, true, false, sw) == WinVAction::Swallow);
+  CHECK(WinVDecide('V', true, false, 0, true, false, sw) == WinVAction::Swallow);
+  // the matching key-up is swallowed once, then state resets
+  CHECK(WinVDecide('V', false, true, 0, true, false, sw) == WinVAction::Swallow && !sw);
+  CHECK(WinVDecide('V', false, true, 0, false, false, sw) == WinVAction::Pass);  // a later plain V-up passes
+  // other combinations belong to other programs: Win+Shift+V, Ctrl+Win+V, Alt+Win+V
+  CHECK(WinVDecide('V', true, false, 0, true, true, sw) == WinVAction::Pass && !sw);
+  // other keys while Win is held are never touched (Win+C, Win+E, ...)
+  CHECK(WinVDecide('C', true, false, 0, true, false, sw) == WinVAction::Pass);
+  CHECK(WinVDecide(VK_LWIN, true, false, 0, true, false, sw) == WinVAction::Pass);
+  // keystrokes ClipVault injected itself are ignored (no feedback loop)
+  CHECK(WinVDecide('V', true, false, kWinVInjectedMarker, true, false, sw) == WinVAction::Pass && !sw);
+  // pressing Win+V again after a full cycle opens it again
+  CHECK(WinVDecide('V', true, false, 0, true, false, sw) == WinVAction::SwallowAndOpen);
+  WinVDecide('V', false, true, 0, true, false, sw);
+  CHECK(!sw);
+  // the hook is not installed by default
+  CHECK(!WinVHookActive());
+}
+
 int main() {
   // hermetic data dir: never touch the real %LOCALAPPDATA%\ClipVault from tests
   std::filesystem::path tmp = std::filesystem::temp_directory_path() / "clipvault_test_data";
@@ -756,6 +822,8 @@ int main() {
   testAuditConfig();
   testAuditMisc();
   testReviewFixes();
+  testWindowsHistory();
+  testWinVDecision();
 
   if (g_failed)
     printf("\nFAILED: %d check(s)\n", g_failed);

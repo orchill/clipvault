@@ -31,6 +31,15 @@ The executables are not code-signed yet, so Windows SmartScreen may show a warni
 - **Simple and easy to start** — a short skippable tutorial on first launch, a handful of settings, and eight themes (Rose by default; Sage, Lavender, Sky, Apricot, Dark, Light, or match Windows) with 4.5:1 text contrast
 - **System tray** integration: open, pause monitoring, clear history, start with Windows
 
+## Using Win+V (experimental)
+
+Windows keeps the `Win+V` shortcut for its own clipboard history, so an app cannot simply register it. If you want ClipVault to replace it, Settings has an opt-in **Windows+V (experimental)** section with two independent switches:
+
+- **Open ClipVault with Win+V** — ClipVault watches the keyboard with a low-level keyboard hook, catches `Win+V` before Windows does, and opens itself instead. Nothing in Windows is changed. Some antivirus programs report any keyboard hook as suspicious, which is why it is off by default.
+- **Turn off Windows' own clipboard history** — flips the same switch as *Settings → System → Clipboard* (`HKCU\Software\Microsoft\Clipboard\EnableClipboardHistory`). Before changing it, ClipVault saves your current value to `%LOCALAPPDATA%\ClipVault\windows-clipboard-backup.reg`; double-click that file to undo it by hand, turn the switch off in ClipVault, or uninstall ClipVault (the uninstaller restores it).
+
+Both are reversible, and neither touches system files. Only plain `Win+V` is handled; `Win+Shift+V`, `Ctrl+Win+V` and similar combinations are left to other programs. It is experimental: it has been unit-tested but not on every Windows build, so make sure you are comfortable undoing the change before you try it.
+
 ## Privacy
 
 Everything stays on your machine. ClipVault contains **no networking code at all** — no telemetry, no accounts, no cloud. You can pause monitoring, delete entries, clear history, disable persistence, and exclude specific apps (like a password manager) from ever being recorded.

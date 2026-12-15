@@ -4,6 +4,7 @@
 #include "popup.h"
 #include "restore.h"
 #include "settings_window.h"
+#include "winv.h"
 
 #include <objidl.h>
 #include <gdiplus.h>
@@ -82,6 +83,7 @@ bool App::Init(HINSTANCE hInst) {
   ApplyMonitoring();
   ReapplyHotkey();
   UpdateTray();
+  SyncWinVHook();
 
   SetTimer(hwndMain, TIMER_CLEAN, 6ULL * 3600ULL * 1000ULL, nullptr);
   return true;
@@ -91,6 +93,7 @@ void App::Shutdown() {
   static bool done = false;  // WM_ENDSESSION and a normal exit can both land here
   if (done) return;
   done = true;
+  WinVHookRemove();
   ImagingStop();
   Settings& s = Settings::I();
   if (s.clearOnExit) history.ClearAll();
@@ -485,8 +488,19 @@ void App::CommitSettings() {
   SettingsWindowRefresh();
 }
 
+// EXPERIMENTAL Win+V: the hook exists only while the setting is on
+void App::SyncWinVHook() {
+  Settings& s = Settings::I();
+  if (s.useWinV) {
+    if (!WinVHookInstall(hwndMain, WM_APP_SHOWPOPUP)) s.useWinV = false;  // could not hook: stay off
+  } else {
+    WinVHookRemove();
+  }
+}
+
 void App::ApplySettingsChanged() {
   Settings& s = Settings::I();
+  SyncWinVHook();
   // persistence just turned off: remove the saved history file now (blobs
   // stay until exit because this session still pastes from them)
   if (!s.persist) PersistNow();

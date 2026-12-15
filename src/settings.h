@@ -34,6 +34,12 @@ struct Settings {
   int themeMode = (int)ThemeMode::Rose;  // Rose is the default theme
   bool compactRows = true;               // reasonably compact interface by default
   bool hoverPreview = true;  // large image preview on hover (v2)
+  // EXPERIMENTAL (Settings -> Windows+V): answer Win+V with ClipVault via a keyboard hook
+  bool useWinV = false;
+  int winHistoryPrev = -2;   // value of Windows' own EnableClipboardHistory before we turned it off
+                             // (-2 = we have not changed it, -1 = it was absent, 0/1 = value)
+  int uiScale = 100;         // percent: scales text, rows and windows (Settings -> Size)
+  int popupW = 0, popupH = 0;  // popup size in unscaled DIP; 0 = default (set by dragging the edges)
 
   bool firstRun = true;
 

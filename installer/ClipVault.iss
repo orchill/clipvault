@@ -87,6 +87,26 @@ begin
   Result := True;
 end;
 
+// If ClipVault switched off Windows' own clipboard history (experimental option),
+// put that setting back the way it was from the backup .reg it saved.
+procedure RestoreWindowsClipboardSetting;
+var
+  Backup: String;
+  Rc: Integer;
+begin
+  Backup := ExpandConstant('{localappdata}\ClipVault\windows-clipboard-backup.reg');
+  if not FileExists(Backup) then
+    Exit;
+  if UninstallSilent or
+     (MsgBox('ClipVault earlier turned off Windows'' own clipboard history.' + #13#10 +
+             'Turn it back on the way it was?', mbConfirmation, MB_YESNO) = IDYES) then
+  begin
+    if Exec(ExpandConstant('{sys}\reg.exe'), 'import "' + Backup + '"', '', SW_HIDE,
+            ewWaitUntilTerminated, Rc) and (Rc = 0) then
+      DeleteFile(Backup);
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   DataDir: String;
@@ -94,6 +114,7 @@ begin
   if CurUninstallStep = usPostUninstall then
   begin
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'ClipVault');
+    RestoreWindowsClipboardSetting;
     DataDir := ExpandConstant('{localappdata}\ClipVault');
     if (not UninstallSilent) and DirExists(DataDir) then
     begin

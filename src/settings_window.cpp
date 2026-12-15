@@ -10,6 +10,7 @@
 #include "popup.h"
 #include "tutorial.h"
 #include "ui_draw.h"
+#include "winv.h"
 
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -52,7 +53,7 @@ constexpr int kCtlH = 32;
 constexpr int ID_EXCLUDE = 2000;
 constexpr UINT WM_APP_FOCUSMOVE = WM_APP + 20;  // from the edit subclass; wParam: 1 = backwards
 
-enum class Kind { Toggle, Swatch, Button, Link, Hotkey, Edit };
+enum class Kind { Toggle, Swatch, Segment, Button, Link, Hotkey, Edit };
 
 struct Control {
   Kind kind = Kind::Toggle;
@@ -62,7 +63,7 @@ struct Control {
   RECT labelR{};
   RECT nameR{};  // Swatch: where the current theme name is written
   std::vector<std::wstring> opts;
-  std::vector<RECT> sub;  // Swatch: one circle per theme
+  std::vector<RECT> sub;  // Swatch: one circle per theme; Segment: one cell per option
   std::function<int()> get;
   std::function<void(int)> set;
   std::function<void()> act;
@@ -89,6 +90,7 @@ struct State {
   int hoverSub = -1;
   bool capturing = false;
   bool kbdFocus = false;  // focus ring only after keyboard navigation (focus-visible)
+  int lastDpi = 0;        // detects a Size change while the window is open
   int clientH = 0;
   HBRUSH surfaceBrush = nullptr;
   COLORREF surfaceFrom = 0;
@@ -117,6 +119,10 @@ const ThemeChoice kThemes[] = {
     {(int)ThemeMode::Apricot, L"Apricot"}, {(int)ThemeMode::Dark, L"Dark"},
     {(int)ThemeMode::Light, L"Light"},     {(int)ThemeMode::System, L"Match Windows"}};
 constexpr int kThemeCount = (int)(sizeof(kThemes) / sizeof(kThemes[0]));
+
+// "Size" choices (percent scale of text, rows and windows)
+const int kScales[] = {90, 100, 115, 130};
+constexpr int kScaleCount = 4;
 
 int ThemeIndex(int mode) {
   for (int i = 0; i < kThemeCount; i++)
@@ -263,6 +269,102 @@ void Build() {
     y += S(40) + S(kGap);
   }
 
+  {
+    Control c;
+    c.kind = Kind::Segment;
+    c.label = L"Size";
+    c.opts = {L"Small", L"Normal", L"Large", L"Extra large"};
+    int total = 0;
+    std::vector<int> w;
+    for (auto& o : c.opts) {
+      w.push_back(TW(U().hUiBold, o) + S(20));
+      total += w.back();
+    }
+    int cy = y + (rowH - ctlH) / 2;
+    int cx = x + colW - total - S(8);  // 4 px inner padding on both ends
+    c.r = {cx, cy, x + colW, cy + ctlH};
+    int sx = cx + S(4);
+    for (size_t i = 0; i < c.opts.size(); i++) {
+      c.sub.push_back({sx, cy + S(4), sx + w[i], cy + ctlH - S(4)});
+      sx += w[i];
+    }
+    c.hit = c.r;
+    c.labelR = {x, y, c.r.left - S(12), y + rowH};
+    c.get = [] {
+      int cur = Settings::I().uiScale, best = 0;
+      for (int i = 0; i < kScaleCount; i++)
+        if (cur >= kScales[i]) best = i;
+      return best;
+    };
+    c.set = [](int i) {
+      Settings::I().uiScale = kScales[i];
+      A().CommitSettings();
+    };
+    g.c.push_back(c);
+    y += rowH + S(kGap);
+  }
+
+  // ---- Windows+V (experimental) ----
+  heading(L"Windows+V (experimental)");
+  toggle(
+      L"Open ClipVault with Win+V",
+      [] { return Settings::I().useWinV ? 1 : 0; },
+      [](int v) {
+        Settings& s = Settings::I();
+        if (v) {
+          if (MessageBoxW(g.hwnd,
+                          L"Win+V is a Windows shortcut. To answer it, ClipVault watches the keyboard "
+                          L"for Win+V with a keyboard hook, which some antivirus programs report as "
+                          L"suspicious.\n\nThis is experimental. Nothing in Windows is changed, and "
+                          L"you can turn it off here at any time.\n\nTurn it on?",
+                          L"ClipVault", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES)
+            return;
+          s.useWinV = true;
+          A().CommitSettings();  // installs the hook (and leaves it off if that fails)
+          if (!s.useWinV) {
+            A().CommitSettings();
+            MessageBoxW(g.hwnd, L"ClipVault could not start watching for Win+V.", L"ClipVault",
+                        MB_OK | MB_ICONERROR);
+          }
+        } else {
+          s.useWinV = false;
+          A().CommitSettings();
+        }
+      });
+  toggle(
+      L"Turn off Windows' own clipboard history",
+      [] { return WindowsHistoryEnabled() ? 0 : 1; },
+      [](int v) {
+        Settings& s = Settings::I();
+        std::wstring backup = DataDir() + L"\\windows-clipboard-backup.reg";
+        if (v) {
+          std::wstring msg =
+              L"This switches off Windows' built-in clipboard history (the same switch as Settings "
+              L"> System > Clipboard).\n\nThis is experimental. Before changing anything, ClipVault "
+              L"saves your current setting to:\n" + backup +
+              L"\n\nDouble-click that file to undo the change by hand, or turn this option off "
+              L"here.\n\nContinue?";
+          if (MessageBoxW(g.hwnd, msg.c_str(), L"ClipVault", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) !=
+              IDYES)
+            return;
+          int prev = -1;
+          if (!DisableWindowsHistory(backup, prev)) {
+            MessageBoxW(g.hwnd, L"The backup could not be saved, so nothing was changed.", L"ClipVault",
+                        MB_OK | MB_ICONERROR);
+            return;
+          }
+          if (s.winHistoryPrev == -2) s.winHistoryPrev = prev;
+        } else {
+          RestoreWindowsHistory(s.winHistoryPrev == -2 ? 1 : s.winHistoryPrev, backup);
+          s.winHistoryPrev = -2;
+        }
+        A().CommitSettings();
+      });
+  g.texts.push_back({L"Experimental. Both can be turned off here at any time; the Windows setting is "
+                     L"backed up before it is changed.",
+                     {x, y + S(2), x + colW, y + S(2) + S(40)}, false});
+  y += S(44) + S(kGap);
+
   // ---- Privacy ----
   heading(L"Privacy");
   g.texts.push_back({L"Apps to ignore — one name per line, e.g. keepass.exe. "
@@ -386,6 +488,22 @@ void PaintControl(HDC dc, Gdiplus::Graphics& gr, int i) {
       }
       break;
     }
+    case Kind::Segment: {
+      FillRR(gr, c.r, rad, t.surface);
+      StrokeRR(gr, c.r, rad, t.sep, 1);
+      int cur = c.get();
+      for (size_t k = 0; k < c.sub.size(); k++) {
+        bool sel = (int)k == cur;
+        bool h = hov && g.hoverSub == (int)k;
+        int cr = rad > 2 ? rad - 2 : rad;
+        if (sel) FillRR(gr, c.sub[k], cr, t.sel);
+        else if (h) FillRR(gr, c.sub[k], cr, t.hover);
+        Txt(dc, sel ? u.hUiBold : u.hUi, sel ? t.accent : t.textDim, c.sub[k], c.opts[k],
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+      }
+      if (focused) StrokeRR(gr, Grow(c.r, S(2)), rad + S(2), t.accent, 2);
+      break;
+    }
     case Kind::Button: {
       FillRR(gr, c.r, rad, hov ? t.hover : t.surface);
       StrokeRR(gr, c.r, rad, t.sep, 1);
@@ -479,7 +597,7 @@ bool HitTest(int x, int y, int& idx, int& sub) {
     idx = i;
     sub = -1;
     for (size_t k = 0; k < c.sub.size(); k++)
-      if (In(Grow(c.sub[k], S(4)), x, y)) sub = (int)k;
+      if (In(c.kind == Kind::Swatch ? Grow(c.sub[k], S(4)) : c.sub[k], x, y)) sub = (int)k;
     return true;
   }
   return false;
@@ -492,6 +610,7 @@ void Activate(int idx, int sub) {
       c.set(c.get() ? 0 : 1);
       break;
     case Kind::Swatch:
+    case Kind::Segment:
       if (sub >= 0 && sub != c.get()) c.set(sub);
       break;
     case Kind::Button:
@@ -515,7 +634,7 @@ void Arrow(int dir) {
   Control& c = g.c[g.focus];
   if (c.kind == Kind::Toggle) {
     c.set(dir > 0 ? 1 : 0);
-  } else if (c.kind == Kind::Swatch) {
+  } else if (c.kind == Kind::Swatch || c.kind == Kind::Segment) {
     int nx = c.get() + dir;
     if (nx >= 0 && nx < (int)c.sub.size()) c.set(nx);
   }
@@ -600,6 +719,7 @@ LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
       SetWindowSubclass(g.edit, EditProc, 1, 0);
       LoadExcluded();
       ApplyThemedFrame(hwnd, U().th);
+      g.lastDpi = U().dpi;
       Build();
 
       RECT wr{0, 0, S(kClientW), g.clientH};
@@ -686,7 +806,7 @@ LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         case VK_RETURN:
           if (g.focus >= 0) {
             Control& c = g.c[g.focus];
-            if (c.kind == Kind::Swatch) Arrow(1);
+            if (c.kind == Kind::Swatch || c.kind == Kind::Segment) Arrow(1);
             else Activate(g.focus, -1);
           }
           return 0;
@@ -771,6 +891,14 @@ bool IsSettingsWindowOpen() { return g.hwnd != nullptr; }
 void SettingsWindowRefresh() {
   if (!g.hwnd) return;
   SendMessageW(g.edit, WM_SETFONT, (WPARAM)U().hUi, TRUE);  // fonts were rebuilt
+  if (U().dpi != g.lastDpi) {  // the Size setting changed: lay out again at the new scale
+    g.lastDpi = U().dpi;
+    Build();
+    RECT wr{0, 0, S(kClientW), g.clientH};
+    AdjustWindowRectEx(&wr, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE, 0);
+    SetWindowPos(g.hwnd, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  }
   ApplyThemedFrame(g.hwnd, U().th);
   Redraw();
 }

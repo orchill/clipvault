@@ -38,7 +38,7 @@ bool Settings::Load() {
       L"version", L"hotkey",     L"autoPaste",    L"showTray",   L"startWithWindows",
       L"startInBackground", L"maxItems", L"persist", L"dupMode", L"autoCleanDays",
       L"maxImageMB", L"pauseMonitoring", L"clearOnExit", L"themeMode", L"compactRows",
-      L"hoverPreview", L"firstRun", L"excludedApps"};
+      L"hoverPreview", L"useWinV", L"winHistoryPrev", L"uiScale", L"popupWidth", L"popupHeight", L"firstRun", L"excludedApps"};
   extraFields = Json::Obj();
   for (auto& kv : j.o) {
     bool known = false;
@@ -81,6 +81,14 @@ bool Settings::Load() {
   themeMode = inRange(j.asInt(L"themeMode", themeMode), 0, 7, (int)ThemeMode::Rose);
   compactRows = j.get(L"compactRows") ? j.get(L"compactRows")->asBool(compactRows) : compactRows;
   hoverPreview = j.get(L"hoverPreview") ? j.get(L"hoverPreview")->asBool(hoverPreview) : hoverPreview;
+  useWinV = j.get(L"useWinV") ? j.get(L"useWinV")->asBool(useWinV) : useWinV;
+  winHistoryPrev = inRange(j.asInt(L"winHistoryPrev", -2), -2, 1, -2);
+  uiScale = clamp(j.asInt(L"uiScale", uiScale), 70, 200);
+  // a stored popup size outside a sane range is ignored (back to the default size)
+  popupW = (int)j.asInt(L"popupWidth", 0);
+  popupH = (int)j.asInt(L"popupHeight", 0);
+  if (popupW < 280 || popupW > 3000) popupW = 0;
+  if (popupH < 280 || popupH > 3000) popupH = 0;
   // Migration: an existing config without an explicit firstRun flag belongs
   // to an existing user — never replay the first-run balloon after an upgrade.
   if (const Json* fr = j.get(L"firstRun"))
@@ -117,6 +125,11 @@ bool Settings::Save() const {
   j.set(L"themeMode", Json::I(themeMode));
   j.set(L"compactRows", Json::B(compactRows));
   j.set(L"hoverPreview", Json::B(hoverPreview));
+  j.set(L"uiScale", Json::I(uiScale));
+  if (useWinV) j.set(L"useWinV", Json::B(true));
+  if (winHistoryPrev != -2) j.set(L"winHistoryPrev", Json::I(winHistoryPrev));
+  if (popupW > 0) j.set(L"popupWidth", Json::I(popupW));
+  if (popupH > 0) j.set(L"popupHeight", Json::I(popupH));
   j.set(L"firstRun", Json::B(firstRun));
   Json arr = Json::Arr();
   for (auto& e : excludedApps) arr.a.push_back(Json::S(e));

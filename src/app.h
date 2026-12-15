@@ -72,6 +72,7 @@ struct App {
   void ApplyMonitoring();
   bool ReapplyHotkey();
   void ApplySettingsChanged();  // apply the current Settings to the running app
+  void SyncWinVHook();          // install/remove the experimental Win+V keyboard hook
   // The one path for every settings change (settings window and tray menu):
   // save config.json, update the Run key, apply live, refresh the settings window.
   void CommitSettings();

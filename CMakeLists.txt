@@ -28,6 +28,7 @@ add_executable(ClipVault WIN32
   src/popup.cpp
   src/settings_window.cpp
   src/tutorial.cpp
+  src/winv.cpp
   resources/app.rc
 )
 
@@ -87,6 +88,7 @@ add_dependencies(ClipVault icon_touch)
 # restore safety, config migration, JSON, theme contrast)
 add_executable(test_core EXCLUDE_FROM_ALL
   tests/test_core.cpp
+  src/winv.cpp
   src/capture.cpp
   src/history.cpp
   src/settings.cpp
