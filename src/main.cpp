@@ -1,6 +1,7 @@
 // main.cpp — entry point: single instance, GDI+ startup, message loop.
 #include "app.h"
 #include "settings.h"
+#include "tutorial.h"
 
 #include <commctrl.h>
 #include <objidl.h>
@@ -41,9 +42,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int nCmdShow) {
     return 1;
   }
 
-  if (Settings::I().firstRun) {
-    A().ShowFirstRunBalloon();
-    Settings::I().firstRun = false;
+  bool firstRun = Settings::I().firstRun;
+  if (firstRun) {
+    Settings::I().firstRun = false;  // the tutorial is shown once; Settings -> How it works replays it
     Settings::I().Save();
   }
 
@@ -52,6 +53,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int nCmdShow) {
   bool bgArg = cmdLine && wcsstr(ToLowerW(cmdLine).c_str(), L"/background") != nullptr;
   bool background = bgArg || nCmdShow == SW_HIDE || Settings::I().startInBackground;
   if (!background) A().ShowPopup();
+
+  if (firstRun) ShowTutorial();
 
   MSG msg;
   while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

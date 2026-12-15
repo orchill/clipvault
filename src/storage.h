@@ -13,6 +13,9 @@ class Storage {
   // Serializes and atomically writes items.json. With persistence disabled it
   // deletes any items.json left from an earlier session instead.
   bool Save(History& hist);
+  // True while a quarantined items.json.corrupt.* / .unknown.* exists: its
+  // blobs must not be swept, the user may still recover from it.
+  static bool HasQuarantine();
 };
 
 }  // namespace cv

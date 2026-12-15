@@ -159,7 +159,29 @@ there; rendering code never hardcodes colors. It follows the starter tokens from
   The dimmest text is `textDim`; there is no separate "muted" color.
 - **Focus:** the search field (always focused while the popup is open), the selected row
   and keyboard-focused buttons draw a 2 px accent ring.
-- **Themes:** System / Dark (first-launch default) / Light. System follows the OS apps-theme
+- **Settings surfaces:** the everyday toggles (Pause monitoring, Paste on Enter, Start with
+  Windows) are checkmarks in the tray menu. The Settings window is one short column: shortcut,
+  start with Windows, paste on Enter, remember history after restart, theme swatches, an
+  "apps to ignore" list and Clear history. Everything else (history size, image budget,
+  duplicate handling, auto-clean, row density, image preview, tray icon, start hidden, clear on
+  exit) keeps a sensible default and lives in `config.json` ("Open settings file"). Changes
+  apply immediately through `App::CommitSettings()` — there is no Save button. All controls
+  are keyboard operable (Tab, arrows, Space/Enter) and show the 2 px focus ring only for
+  keyboard focus.
+- **First-run tutorial:** `tutorial.cpp` shows four short pages once on the first launch
+  (what it keeps, the shortcut, Enter to paste, pinning + privacy). Every page has a visible
+  *Skip tutorial* button; Esc and the close button also skip. It can be replayed from
+  Settings -> How it works.
+- **Accent themes (Rose is the default):** Rose, Sage, Lavender, Sky and Apricot share one
+  recipe — warm/neutral charcoal layers, neutral borders, hover as a neutral lift, the
+  selected row as the surface tinted 15% toward the accent with a thin softened ring, and the
+  accent reserved for active states (chips, switches, focus, the pinned icon). Rose is
+  `#D99BB5` on bg `#1C191B` / surface `#252124` / selected `#40333A`, text `#F2EBEE`,
+  text-dim `#B8ABB1`, danger `#F4837A`. The palettes live in one table in `theme.cpp`; every
+  one is held to the same 4.5:1 contrast tests as Dark and Light. They use `Theme::ringW = 1`
+  (Dark and Light keep 2 px rings).
+- **Themes:** Rose (first-launch default), Sage, Lavender, Sky, Apricot, Dark, Light, and
+  "Match Windows" (System). System follows the OS apps-theme
   toggle; switching is immediate (`UiCtx::ApplyDpi` rebuilds fonts+palette; WM_SETTINGCHANGE
   "ImmersiveColorSet" and WM_DPICHANGED propagate to every window, no restart).
 - **Density:** compact (default, 52 DIP rows) and comfortable (64 DIP) via the Compact

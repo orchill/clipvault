@@ -27,6 +27,7 @@ add_executable(ClipVault WIN32
   src/util.cpp
   src/popup.cpp
   src/settings_window.cpp
+  src/tutorial.cpp
   resources/app.rc
 )
 
@@ -42,7 +43,9 @@ target_link_libraries(ClipVault PRIVATE
 )
 
 if (MSVC)
-  target_compile_options(ClipVault PRIVATE /O2 /EHsc /W4)
+  target_compile_options(ClipVault PRIVATE /utf-8 /O2 /EHsc /W4)
+  # embed the PerMonitorV2 + common-controls-6 manifest (MinGW does this below)
+  target_link_options(ClipVault PRIVATE /MANIFEST:EMBED "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/resources/app.manifest")
   set_property(TARGET ClipVault PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 else()
   target_compile_options(ClipVault PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
@@ -96,7 +99,7 @@ add_executable(test_core EXCLUDE_FROM_ALL
 target_compile_definitions(test_core PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(test_core PRIVATE gdiplus gdi32 user32 shell32 advapi32 ole32 uuid)
 if (MSVC)
-  target_compile_options(test_core PRIVATE /EHsc)
+  target_compile_options(test_core PRIVATE /utf-8 /EHsc)
 else()
   target_compile_options(test_core PRIVATE -O1 -static -static-libgcc -static-libstdc++)
   target_link_options(test_core PRIVATE -static -static-libgcc -static-libstdc++)

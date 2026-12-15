@@ -52,7 +52,7 @@ struct App {
   void* popup = nullptr;      // PopupState* (opaque, owned by popup.cpp)
 
   bool Init(HINSTANCE hInst);
-  void Shutdown();
+  void Shutdown();  // idempotent; also run on WM_ENDSESSION
   void ExitApp();
 
   void TogglePopup();
@@ -71,9 +71,12 @@ struct App {
   void PersistNow();
   void ApplyMonitoring();
   bool ReapplyHotkey();
-  void ApplySettingsChanged();  // after settings window saves
+  void ApplySettingsChanged();  // apply the current Settings to the running app
+  // The one path for every settings change (settings window and tray menu):
+  // save config.json, update the Run key, apply live, refresh the settings window.
+  void CommitSettings();
   void UpdateTray();
-  void ShowFirstRunBalloon();
+  void ConfirmClearHistory(HWND parent);  // "Clear history?" (pinned items are kept)
   void QueueMissingThumbs();
 };
 

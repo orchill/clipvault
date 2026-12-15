@@ -77,7 +77,7 @@ bool App::Init(HINSTANCE hInst) {
   // drop blobs nothing references: crash leftovers, temp files, and blobs of
   // a non-persisted session. Skipped when items.json was just quarantined so
   // the blobs it names stay recoverable.
-  if (loaded) history.SweepOrphanBlobs();
+  if (loaded && !Storage::HasQuarantine()) history.SweepOrphanBlobs();
 
   ApplyMonitoring();
   ReapplyHotkey();
@@ -88,11 +88,19 @@ bool App::Init(HINSTANCE hInst) {
 }
 
 void App::Shutdown() {
+  static bool done = false;  // WM_ENDSESSION and a normal exit can both land here
+  if (done) return;
+  done = true;
   ImagingStop();
+  Settings& s = Settings::I();
+  if (s.clearOnExit) history.ClearAll();
   PersistNow();
-  // "Save history between restarts" off: nothing of this session may stay on
-  // disk. History is not reloaded, so every blob is now unreferenced.
-  if (!Settings::I().persist) history.ClearAll();
+  // "Save history between restarts" off (or clear-on-exit): nothing of this
+  // session may stay on disk. History is not reloaded, so every blob is now
+  // unreferenced; the sweep also removes blobs of image jobs that finished
+  // after their item was dropped (ImagingStop discards their results).
+  if (!s.persist) history.ClearAll();
+  if (!s.persist || s.clearOnExit) history.SweepOrphanBlobs();
   history.FreeThumbs();  // GDI+ objects must die before GdiplusShutdown
   if (g_trayAdded) {
     Shell_NotifyIconW(NIM_DELETE, &g_nid);
@@ -137,24 +145,14 @@ void App::UpdateTray() {
   }
 }
 
-void App::ShowFirstRunBalloon() {
-  if (!g_trayAdded) return;
-  NOTIFYICONDATAW nid = g_nid;
-  nid.uFlags = NIF_INFO;
-  lstrcpynW(nid.szInfoTitle, L"ClipVault is running", ARRAYSIZE(nid.szInfoTitle));
-  Settings& s = Settings::I();
-  wstring keys = HotkeyToString(s.hotkeyMods, s.hotkeyVk);
-  wstring body;
-  if (hotkeyOk)  // never claim a shortcut that is not actually registered
-    body = L"Copying is being tracked in the background. Press " + keys +
-           L" to open your clipboard history.";
-  else
-    body = L"Copying is being tracked in the background. The shortcut " + keys +
-           L" could not be registered (another app may use it). Open Settings "
-           L"from the tray to pick a different one.";
-  lstrcpynW(nid.szInfo, body.c_str(), ARRAYSIZE(nid.szInfo));
-  nid.dwInfoFlags = NIIF_INFO;
-  Shell_NotifyIconW(NIM_MODIFY, &nid);
+void App::ConfirmClearHistory(HWND parent) {
+  // pinned items are kept; they can be deleted one by one
+  if (MessageBoxW(parent, L"Clear the clipboard history? Pinned items are kept.", L"ClipVault",
+                  MB_YESNO | MB_ICONQUESTION) == IDYES) {
+    history.ClearUnpinned();
+    SchedulePersist();
+    PopupRefresh();
+  }
 }
 
 bool App::CursorOverTrayIcon() const {
@@ -479,6 +477,14 @@ bool App::ReapplyHotkey() {
   return hotkeyOk;
 }
 
+void App::CommitSettings() {
+  Settings& s = Settings::I();
+  s.Save();
+  s.ApplyRunKey();
+  ApplySettingsChanged();
+  SettingsWindowRefresh();
+}
+
 void App::ApplySettingsChanged() {
   Settings& s = Settings::I();
   // persistence just turned off: remove the saved history file now (blobs
@@ -520,21 +526,24 @@ static void DoPasteTick() {
 }
 
 static void ShowTrayMenu(HWND hwnd) {
-  HMENU m = CreatePopupMenu();
   Settings& s = Settings::I();
-  AppendMenuW(m, MF_STRING, 1001, L"Open clipboard history");
-  AppendMenuW(m, MF_STRING, 1002, L"Settings");
+  App& a = A();
+  enum { M_OPEN = 1001, M_SETTINGS, M_PAUSE, M_CLEAR, M_PASTE, M_STARTUP, M_QUIT };
+
+  HMENU m = CreatePopupMenu();
+  wstring openLabel = L"Open clipboard history" + wstring(L"\t") + HotkeyToString(s.hotkeyMods, s.hotkeyVk);
+  auto check = [](bool on) -> UINT { return MF_STRING | (on ? MF_CHECKED : 0); };
+  AppendMenuW(m, MF_STRING, M_OPEN, openLabel.c_str());
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-  UINT pauseFlags = MF_STRING | (s.pauseMonitoring ? MF_CHECKED : 0);
-  AppendMenuW(m, pauseFlags, 1003, L"Pause clipboard monitoring");
+  AppendMenuW(m, check(s.pauseMonitoring), M_PAUSE, L"Pause monitoring");
+  AppendMenuW(m, check(s.autoPaste), M_PASTE, L"Paste on Enter");
+  AppendMenuW(m, check(s.startWithWindows), M_STARTUP, L"Start with Windows");
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(m, MF_STRING, 1004, L"Clear unpinned history");
-  AppendMenuW(m, MF_STRING, 1005, L"Clear all history");
-  AppendMenuW(m, MF_STRING, 1006, L"Open data folder");
+  AppendMenuW(m, MF_STRING, M_CLEAR, L"Clear history…");
+  AppendMenuW(m, MF_STRING, M_SETTINGS, L"Settings…");
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-  UINT runFlags = MF_STRING | (s.startWithWindows ? MF_CHECKED : 0);
-  AppendMenuW(m, runFlags, 1007, L"Start with Windows");
-  AppendMenuW(m, MF_STRING, 1008, L"Exit");
+  AppendMenuW(m, MF_STRING, M_QUIT, L"Quit");
+  SetMenuDefaultItem(m, M_OPEN, FALSE);
 
   POINT pt;
   GetCursorPos(&pt);
@@ -544,39 +553,14 @@ static void ShowTrayMenu(HWND hwnd) {
   PostMessageW(hwnd, WM_NULL, 0, 0);
   DestroyMenu(m);
 
-  App& a = A();
   switch (cmd) {
-    case 1001: a.ShowPopup(); break;
-    case 1002: OpenSettingsWindow(); break;
-    case 1003:
-      s.pauseMonitoring = !s.pauseMonitoring;
-      s.Save();
-      a.ApplyMonitoring();
-      PopupRebuild();
-      break;
-    case 1004:
-      a.history.ClearUnpinned();
-      a.SchedulePersist();
-      PopupRefresh();
-      break;
-    case 1005:
-      // destructive and includes pinned items: confirm deliberately
-      if (MessageBoxW(hwnd, L"Delete the entire clipboard history, including pinned items?",
-                      L"ClipVault", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
-        a.history.ClearAll();
-        a.SchedulePersist();
-        PopupRefresh();
-      }
-      break;
-    case 1006:
-      ShellExecuteW(nullptr, L"open", DataDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-      break;
-    case 1007:
-      s.startWithWindows = !s.startWithWindows;
-      s.ApplyRunKey();
-      s.Save();
-      break;
-    case 1008: a.ExitApp(); break;
+    case M_OPEN: a.ShowPopup(); break;
+    case M_SETTINGS: OpenSettingsWindow(); break;
+    case M_PAUSE: s.pauseMonitoring = !s.pauseMonitoring; a.CommitSettings(); break;
+    case M_PASTE: s.autoPaste = !s.autoPaste; a.CommitSettings(); break;
+    case M_STARTUP: s.startWithWindows = !s.startWithWindows; a.CommitSettings(); break;
+    case M_CLEAR: a.ConfirmClearHistory(hwnd); break;
+    case M_QUIT: a.ExitApp(); break;
     default: break;
   }
 }
@@ -640,7 +624,7 @@ LRESULT AppWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       return TRUE;
 
     case WM_ENDSESSION:
-      if (wParam) a.PersistNow();
+      if (wParam) a.Shutdown();  // logoff/shutdown skips ExitApp: run the same cleanup
       return 0;
 
     case WM_DESTROY:

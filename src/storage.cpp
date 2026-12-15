@@ -6,6 +6,28 @@ namespace cv {
 
 static wstring ItemsPath() { return DataDir() + L"\\items.json"; }
 
+// items.json plus everything derived from it (.tmp, .corrupt.*, .unknown.*).
+// Each of these holds a copy of the clipboard history.
+static void ForEachHistoryFile(bool remove, bool* found) {
+  WIN32_FIND_DATAW fd;
+  HANDLE h = FindFirstFileW((DataDir() + L"\\items.json*").c_str(), &fd);
+  if (h == INVALID_HANDLE_VALUE) return;
+  do {
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+    wstring name = fd.cFileName;
+    if (name != L"items.json" && name.rfind(L"items.json.", 0) != 0) continue;
+    if (found && name != L"items.json" && name != L"items.json.tmp") *found = true;
+    if (remove) DeleteFileQuiet(DataDir() + L"\\" + name);
+  } while (FindNextFileW(h, &fd));
+  FindClose(h);
+}
+
+bool Storage::HasQuarantine() {
+  bool found = false;
+  ForEachHistoryFile(false, &found);
+  return found;
+}
+
 static Json SerializeItem(const Item& it) {
   Json j = Json::Obj();
   j.set(L"id", Json::I(it.id));
@@ -46,13 +68,18 @@ static bool ParseItem(const Json& j, Item& it) {
 bool Storage::Load(History& hist) {
   Settings& s = Settings::I();
   if (!s.persist) {
-    // RAM-only session: a history file from an earlier session must not linger
-    DeleteFileQuiet(ItemsPath());
+    // RAM-only session: no history file from an earlier session may linger,
+    // including quarantined copies
+    ForEachHistoryFile(true, nullptr);
     return true;
   }
 
   std::vector<u8> raw;
-  if (!ReadAllBytes(ItemsPath(), raw) || raw.empty()) return true;
+  // Only a file that is genuinely absent means "fresh start". An unreadable or
+  // empty file is not trustworthy: report it so the caller does not sweep the
+  // blobs it may still reference.
+  if (!ReadAllBytes(ItemsPath(), raw)) return !FileExistsW(ItemsPath());
+  if (raw.empty()) return false;
 
   // tolerate a UTF-8 BOM (e.g. files edited in Notepad)
   const char* jdata = (const char*)raw.data();
@@ -74,6 +101,9 @@ bool Storage::Load(History& hist) {
     MoveFileExW(ItemsPath().c_str(), deadv.c_str(), MOVEFILE_REPLACE_EXISTING);
     return false;
   }
+
+  const Json* itemsArr = root.get(L"items");
+  if (!itemsArr || itemsArr->t != Json::ARR) return false;  // not a history file
 
   std::vector<Item> loaded;
   if (const Json* arr = root.get(L"items"); arr && arr->t == Json::ARR) {
@@ -99,8 +129,8 @@ bool Storage::Load(History& hist) {
 bool Storage::Save(History& hist) {
   Settings& s = Settings::I();
   if (!s.persist) {
-    // nothing may be kept between restarts: remove any earlier history file
-    DeleteFileQuiet(ItemsPath());
+    // nothing may be kept between restarts: remove every history file
+    ForEachHistoryFile(true, nullptr);
     return !FileExistsW(ItemsPath());
   }
 

@@ -513,6 +513,24 @@ static void testThemeContrast() {
   printf("== theme contrast (WCAG 2.x ratios, both themes) ==\n");
   checkThemeContrast("light", BuildTheme((int)ThemeMode::Light));
   checkThemeContrast("dark", BuildTheme((int)ThemeMode::Dark));
+  checkThemeContrast("rose", BuildTheme((int)ThemeMode::Rose));
+  checkThemeContrast("sage", BuildTheme((int)ThemeMode::Sage));
+  checkThemeContrast("lavender", BuildTheme((int)ThemeMode::Lavender));
+  checkThemeContrast("sky", BuildTheme((int)ThemeMode::Sky));
+  checkThemeContrast("apricot", BuildTheme((int)ThemeMode::Apricot));
+  for (int m = (int)ThemeMode::Rose; m <= (int)ThemeMode::Apricot; m++) {
+    Theme a = BuildTheme(m);
+    CHECK(ContrastRatio(a.stroke, a.sel) >= 3.0);  // softened ring still visible
+    CHECK(a.dark && a.ringW == 1 && a.hover != a.sel && a.surface != a.bg);
+  }
+  CHECK(Settings().themeMode == (int)ThemeMode::Rose);  // Rose is the default
+  Theme r = BuildTheme((int)ThemeMode::Rose);
+  CHECK(r.accent == RGB(0xD9, 0x9B, 0xB5) && r.dark && r.ringW == 1);
+  CHECK(ContrastRatio(r.stroke, r.sel) >= 3.0);        // softened ring still visible
+  CHECK(ContrastRatio(r.surface, r.bg) > 1.05);          // surfaces separate from the window
+  CHECK(r.hover != r.sel && r.sel != r.surface);         // hover, selected and idle differ
+  // Rose is additive: the existing themes keep their thick ring and values
+  CHECK(BuildTheme((int)ThemeMode::Dark).ringW == 2 && BuildTheme((int)ThemeMode::Light).ringW == 2);
   // guide base tokens are used verbatim where they pass
   Theme d = BuildTheme((int)ThemeMode::Dark);
   CHECK(d.bg == RGB(0x0F, 0x12, 0x16) && d.accent == RGB(0x3B, 0x9B, 0xE6));
@@ -652,7 +670,7 @@ static void testAuditConfig() {
   Settings fresh;
   CHECK(fresh.Load());
   CHECK(fresh.dupMode == (int)DupMode::MoveTop);
-  CHECK(fresh.themeMode == (int)ThemeMode::Dark);
+  CHECK(fresh.themeMode == (int)ThemeMode::Rose);  // out of range -> the default theme
   CHECK(fresh.autoCleanDays == 0);
   CHECK(fresh.maxImageMB >= 10);
   CHECK(fresh.hotkeyMods == (MOD_CONTROL | MOD_SHIFT));  // modifier-less combo rejected
@@ -684,6 +702,34 @@ static void testAuditMisc() {
   CHECK(up.find(L"Num") == std::wstring::npos);
 }
 
+static void testReviewFixes() {
+  printf("== review: storage trust + quarantine cleanup ==\n");
+  Settings& s = Settings::I();
+  Storage st;
+  s.persist = true;
+  std::wstring items = DataDir() + L"\\items.json";
+  // an empty or non-history file must not be treated as "fresh start" (no sweep)
+  WriteAllBytesAtomic(items, "", 0);
+  { History h; CHECK(!st.Load(h)); }
+  const char* notHist = "{\"version\":1}";
+  WriteAllBytesAtomic(items, notHist, strlen(notHist));
+  { History h; CHECK(!st.Load(h)); }
+  // genuinely absent file = fresh start
+  DeleteFileQuiet(items);
+  { History h; CHECK(st.Load(h)); }
+  // quarantined copies block the orphan sweep until removed
+  WriteAllBytesAtomic(DataDir() + L"\\items.json.corrupt.1", "x", 1);
+  CHECK(Storage::HasQuarantine());
+  // persistence off removes items.json AND its quarantined/tmp copies
+  WriteAllBytesAtomic(DataDir() + L"\\items.json.tmp", "x", 1);
+  s.persist = false;
+  { History h; CHECK(st.Load(h)); }
+  CHECK(!Storage::HasQuarantine());
+  CHECK(!FileExistsW(DataDir() + L"\\items.json.corrupt.1"));
+  CHECK(!FileExistsW(DataDir() + L"\\items.json.tmp"));
+  s.persist = true;
+}
+
 int main() {
   // hermetic data dir: never touch the real %LOCALAPPDATA%\ClipVault from tests
   std::filesystem::path tmp = std::filesystem::temp_directory_path() / "clipvault_test_data";
@@ -709,6 +755,7 @@ int main() {
   testAuditRtf();
   testAuditConfig();
   testAuditMisc();
+  testReviewFixes();
 
   if (g_failed)
     printf("\nFAILED: %d check(s)\n", g_failed);

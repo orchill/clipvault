@@ -11,3 +11,6 @@ tools/gen_icon.exe
 
 # personal notes (don't publish)
 CLIPBOARD PROGRAM INSTRUCTIONS.md
+
+# release packaging output
+dist/

@@ -24,8 +24,9 @@ if defined VS (
     call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul
     if not exist build mkdir build
     rc /nologo /fo build\app.res resources\app.rc || exit /b 1
-    cl /nologo /std:c++20 /O2 /EHsc /W4 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ^
+    cl /nologo /utf-8 /std:c++20 /O2 /EHsc /W4 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS ^
        src\*.cpp build\app.res /link /SUBSYSTEM:WINDOWS /OUT:ClipVault.exe ^
+       /MANIFEST:EMBED /MANIFESTINPUT:resources\app.manifest ^
        gdi32.lib user32.lib shell32.lib advapi32.lib comctl32.lib dwmapi.lib uxtheme.lib gdiplus.lib ole32.lib
     exit /b %errorlevel%
   )

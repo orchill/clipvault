@@ -41,15 +41,73 @@ static bool SystemPrefersLight() {
   return false;
 }
 
+// ---- accent themes (all dark): Rose is the default ----
+struct AccentPalette {
+  COLORREF bg, surface, hover, sel, stroke, text, dim, accent, accentText, error, scrollbar, sep;
+};
+
+static const AccentPalette kRose = {
+    RGB(0x1C, 0x19, 0x1B), RGB(0x25, 0x21, 0x24), RGB(0x30, 0x2B, 0x2F), RGB(0x40, 0x33, 0x3A),
+    RGB(0xB3, 0x81, 0x96), RGB(0xF2, 0xEB, 0xEE), RGB(0xB8, 0xAB, 0xB1), RGB(0xD9, 0x9B, 0xB5),
+    RGB(0x2B, 0x16, 0x21), RGB(0xF4, 0x83, 0x7A), RGB(0x85, 0x7A, 0x80), RGB(0x3B, 0x36, 0x39)};
+static const AccentPalette kSage = {
+    RGB(0x18, 0x1A, 0x18), RGB(0x21, 0x24, 0x21), RGB(0x2B, 0x2F, 0x2B), RGB(0x34, 0x3D, 0x35),
+    RGB(0x87, 0xA6, 0x8B), RGB(0xED, 0xF1, 0xED), RGB(0xAE, 0xB9, 0xB0), RGB(0xA3, 0xC9, 0xA8),
+    RGB(0x13, 0x20, 0x16), RGB(0xF9, 0x8F, 0x86), RGB(0x7D, 0x8A, 0x80), RGB(0x37, 0x3B, 0x37)};
+static const AccentPalette kLavender = {
+    RGB(0x19, 0x17, 0x1C), RGB(0x22, 0x1F, 0x27), RGB(0x2D, 0x2A, 0x33), RGB(0x39, 0x33, 0x43),
+    RGB(0x99, 0x88, 0xB9), RGB(0xEF, 0xED, 0xF4), RGB(0xB2, 0xAD, 0xBE), RGB(0xB9, 0xA5, 0xE0),
+    RGB(0x1F, 0x16, 0x30), RGB(0xF4, 0x83, 0x7A), RGB(0x84, 0x7E, 0x90), RGB(0x38, 0x35, 0x3F)};
+static const AccentPalette kSky = {
+    RGB(0x16, 0x19, 0x1C), RGB(0x1E, 0x22, 0x26), RGB(0x29, 0x2E, 0x33), RGB(0x2F, 0x38, 0x42),
+    RGB(0x76, 0x96, 0xB7), RGB(0xEB, 0xF0, 0xF4), RGB(0xA9, 0xB4, 0xBF), RGB(0x8D, 0xB6, 0xDE),
+    RGB(0x0E, 0x1B, 0x29), RGB(0xF4, 0x83, 0x7A), RGB(0x76, 0x82, 0x8D), RGB(0x34, 0x3A, 0x40)};
+static const AccentPalette kApricot = {
+    RGB(0x1C, 0x1A, 0x18), RGB(0x25, 0x22, 0x20), RGB(0x30, 0x2D, 0x2A), RGB(0x41, 0x36, 0x2E),
+    RGB(0xBA, 0x8A, 0x6B), RGB(0xF3, 0xEE, 0xE8), RGB(0xBA, 0xB0, 0xA6), RGB(0xE2, 0xA6, 0x7F),
+    RGB(0x2A, 0x17, 0x0A), RGB(0xFB, 0x85, 0x91), RGB(0x85, 0x79, 0x6F), RGB(0x3C, 0x38, 0x35)};
+
+static const AccentPalette* AccentPaletteFor(int mode) {
+  switch (mode) {
+    case (int)ThemeMode::Rose: return &kRose;
+    case (int)ThemeMode::Sage: return &kSage;
+    case (int)ThemeMode::Lavender: return &kLavender;
+    case (int)ThemeMode::Sky: return &kSky;
+    case (int)ThemeMode::Apricot: return &kApricot;
+  }
+  return nullptr;
+}
+
 Theme BuildTheme(int themeMode) {
-  bool dark = themeMode == (int)ThemeMode::Dark ||
+  const AccentPalette* ap = AccentPaletteFor(themeMode);
+  bool dark = ap || themeMode == (int)ThemeMode::Dark ||
               (themeMode == (int)ThemeMode::System && !SystemPrefersLight());
   Theme t;
   t.dark = dark;
   // Token values come from the design guide's starter tokens.css. Roles the
   // guide does not define (hover, selected fill, scrollbar, dark danger) are
   // derived from its base colors. Enforced by testThemeContrast.
-  if (dark) {
+  if (ap) {
+    // Accent themes share one recipe: warm/neutral charcoal layers, neutral
+    // borders, hover as a neutral lift, selection as the surface tinted 15%
+    // toward the accent, and pink/green/... reserved for active states.
+    t.bg = ap->bg;
+    t.surface = ap->surface;
+    t.elevated = ap->hover;
+    t.hover = ap->hover;
+    t.sel = ap->sel;
+    t.stroke = ap->stroke;
+    t.text = ap->text;
+    t.textDim = ap->dim;
+    t.accent = ap->accent;
+    t.chipText = ap->accentText;
+    t.error = ap->error;
+    t.chipIdle = ap->surface;
+    t.scrollbar = ap->scrollbar;
+    t.sep = ap->sep;
+    t.placeholder = ap->dim;
+    t.ringW = 1;  // thin rings: understated, not outlined in accent everywhere
+  } else if (dark) {
     t.bg          = Rgb(0x0F, 0x12, 0x16);   // --bg
     t.surface     = Rgb(0x17, 0x1B, 0x21);   // --surface
     t.elevated    = Rgb(0x1D, 0x23, 0x2B);
@@ -129,6 +187,7 @@ void UiCtx::ApplyDpi(HWND hwnd, int themeMode) {
   del(hUi);
   del(hUiBold);
   del(hUiSmall);
+  del(hTitle);
   del(hIcon);
 
   // Guide type scale: --text-sm 15px for content, --text-xs 13px for metadata;
@@ -136,6 +195,7 @@ void UiCtx::ApplyDpi(HWND hwnd, int themeMode) {
   hUi = MakeFont(L"Segoe UI", 15, FW_NORMAL, dpi);
   hUiBold = MakeFont(L"Segoe UI", 15, FW_SEMIBOLD, dpi);
   hUiSmall = MakeFont(L"Segoe UI", 13, FW_NORMAL, dpi);
+  hTitle = MakeFont(L"Segoe UI", 22, FW_SEMIBOLD, dpi);  // --text-lg, welcome tutorial
   // Icon glyphs: prefer Segoe Fluent Icons (Win11), fall back to Segoe MDL2 Assets (Win10).
   const wchar_t* iconFace =
       GlyphAvailable(L"Segoe Fluent Icons", (wchar_t)GLYPH_SEARCH) ? L"Segoe Fluent Icons"

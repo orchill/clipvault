@@ -17,7 +17,7 @@ struct Theme {
   COLORREF elevated = 0;    // raised panels
   COLORREF hover = 0;       // hovered row
   COLORREF sel = 0;         // selected row fill
-  COLORREF stroke = 0;      // selected row border (accent)
+  COLORREF stroke = 0;      // selected row border (accent, may be softened)
   COLORREF text = 0;        // primary text
   COLORREF textDim = 0;     // secondary text (the dimmest allowed for words)
   COLORREF accent = 0;      // the one accent: primary actions + selection
@@ -27,6 +27,7 @@ struct Theme {
   COLORREF scrollbar = 0;   // scrollbar thumb
   COLORREF sep = 0;         // 1px borders and separators
   COLORREF placeholder = 0; // search cue / empty glyphs
+  int ringW = 2;            // px width of the resting rings (search field, selected row)
 };
 
 struct UiCtx {
@@ -35,6 +36,7 @@ struct UiCtx {
   HFONT hUi = nullptr;       // body text: Segoe UI 15 px / 400
   HFONT hUiBold = nullptr;   // 15 px / 600
   HFONT hUiSmall = nullptr;  // metadata, labels, footer: 13 px / 400
+  HFONT hTitle = nullptr;    // 22 px / 600, tutorial headings
   HFONT hIcon = nullptr;     // Segoe Fluent Icons / MDL2 glyphs
   int rowH = 0;              // px
   int pad = 0;               // outer padding

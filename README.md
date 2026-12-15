@@ -18,7 +18,7 @@ A lightweight, **native Windows clipboard manager**. ClipVault sits in your syst
 - **Pin** the entries you use often — pinned items never age out
 - **Duplicate handling** — copying the same thing again moves it to the top
 - **Large image preview** on hover, with *Open in Photos* / *Open with…* / *Open file location*
-- **Clean, accessible interface** — Dark (default), Light or follow-Windows themes, 4.5:1 text contrast, compact or comfortable spacing, immediate theme switching
+- **Simple and easy to start** — a short skippable tutorial on first launch, a handful of settings, and eight themes (Rose by default; Sage, Lavender, Sky, Apricot, Dark, Light, or match Windows) with 4.5:1 text contrast
 - **System tray** integration: open, pause monitoring, clear history, start with Windows
 
 ## Privacy

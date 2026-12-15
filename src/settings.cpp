@@ -78,7 +78,7 @@ bool Settings::Load() {
   pauseMonitoring =
       j.get(L"pauseMonitoring") ? j.get(L"pauseMonitoring")->asBool(pauseMonitoring) : pauseMonitoring;
   clearOnExit = j.get(L"clearOnExit") ? j.get(L"clearOnExit")->asBool(clearOnExit) : clearOnExit;
-  themeMode = inRange(j.asInt(L"themeMode", themeMode), 0, 2, (int)ThemeMode::Dark);
+  themeMode = inRange(j.asInt(L"themeMode", themeMode), 0, 7, (int)ThemeMode::Rose);
   compactRows = j.get(L"compactRows") ? j.get(L"compactRows")->asBool(compactRows) : compactRows;
   hoverPreview = j.get(L"hoverPreview") ? j.get(L"hoverPreview")->asBool(hoverPreview) : hoverPreview;
   // Migration: an existing config without an explicit firstRun flag belongs

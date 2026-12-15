@@ -59,6 +59,24 @@ void FixAlpha(std::vector<u8>& bgra, bool hasAlphaHint) {
   }
 }
 
+// Content-addressed images may already be stored (from either capture path, in
+// either format). Reuse that file instead of writing a second one: replacing or
+// deleting it would pull the blob out from under the existing item.
+bool FindStoredImage(Item& it) {
+  string hex = HashToHex(it.hash);
+  for (const char* ext : {".png", ".jpg"}) {
+    string name = hex + ext;
+    wstring path = BlobDir() + L"\\" + Utf8ToUtf16(name);
+    if (FileExistsW(path)) {
+      it.imgFile = name;
+      it.imgJpeg = ext[1] == 'j';
+      it.size = FileSizeW(path);
+      return true;
+    }
+  }
+  return false;
+}
+
 void ProcessJob(std::shared_ptr<ImageJob> job) {
   Item& it = job->item;
   std::vector<u8> bgra;
@@ -85,6 +103,7 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
     wstring pending = BlobDir() + L"\\pending-" + std::to_wstring(GetCurrentThreadId()) + L".png";
     if (!WriteAllBytesAtomic(pending, job->pngBytes.data(), job->pngBytes.size())) return;
     it.hash = Fnv64(job->pngBytes.data(), job->pngBytes.size());  // fallback: undecodable
+    bool tooBig = false;
     {
       Gdiplus::Bitmap decoded(pending.c_str());  // holds the file open: scoped
       if (decoded.GetLastStatus() == Gdiplus::Ok) {
@@ -94,23 +113,33 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
         it.imgH = h;
         Gdiplus::BitmapData bd;
         Gdiplus::Rect rc(0, 0, w, h);
-        if (w > 0 && h > 0 &&
+        // same pixel cap as DIB captures: never expand a decompression bomb
+        if ((long long)w * h > 64'000'000) tooBig = true;
+        else if (w > 0 && h > 0 &&
             decoded.LockBits(&rc, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &bd) ==
                 Gdiplus::Ok) {
           it.hash = PixelHash(bd.Scan0, w, h, bd.Stride);
           decoded.UnlockBits(&bd);
         }
-        it.thumb.reset(MakeThumbFromBitmap(&decoded, 96));
+        if (!tooBig) it.thumb.reset(MakeThumbFromBitmap(&decoded, 96));
       }
     }
-    base = BlobDir() + L"\\" + Utf8ToUtf16(HashToHex(it.hash)) + L".png";
-    if (!MoveFileExW(pending.c_str(), base.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+    if (tooBig) {
       DeleteFileQuiet(pending);
       return;
     }
-    it.imgFile = HashToHex(it.hash) + ".png";
-    it.imgJpeg = false;
-    it.size = job->pngBytes.size();
+    if (FindStoredImage(it)) {
+      DeleteFileQuiet(pending);  // same pixels already on disk: share that file
+    } else {
+      base = BlobDir() + L"\\" + Utf8ToUtf16(HashToHex(it.hash)) + L".png";
+      if (!MoveFileExW(pending.c_str(), base.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileQuiet(pending);
+        return;
+      }
+      it.imgFile = HashToHex(it.hash) + ".png";
+      it.imgJpeg = false;
+      it.size = job->pngBytes.size();
+    }
   } else {
     if (!DibToBgra(job->dibHeader, job->dibBits, job->dibHasAlpha, bgra, w, h)) return;
     it.imgW = w;
@@ -124,8 +153,8 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
     bool havePng = GetEncoderClsid(L"image/png", &pngClsid);
     bool haveJpg = GetEncoderClsid(L"image/jpeg", &jpgClsid);
 
-    bool saved = false;
-    if (havePng) {
+    bool saved = FindStoredImage(it);  // never overwrite or delete a shared blob
+    if (!saved && havePng) {
       Gdiplus::Status st = wrapped.Save((base + L".png").c_str(), &pngClsid, nullptr);
       if (st == Gdiplus::Ok) {
         u64 sz = FileSizeW(base + L".png");

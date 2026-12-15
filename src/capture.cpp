@@ -246,7 +246,8 @@ CaptureResult CaptureClipboard() {
       if (CopyGlobal((HGLOBAL)GetClipboardData(pngFmt), png) && !png.empty()) {
         int pw = 0, ph = 0;
         ParsePngDims(png, pw, ph);
-        if (pw > 0 && ph > 0) {  // zero dims = malformed payload: try the DIB
+        // zero dims = malformed payload; >64 MP = decompression bomb: try the DIB
+        if (pw > 0 && ph > 0 && (long long)pw * ph <= 64'000'000) {
           r.pngBytes = std::move(png);
           r.imgW = pw;
           r.imgH = ph;

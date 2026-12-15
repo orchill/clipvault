@@ -4,7 +4,9 @@
 
 namespace cv {
 
-enum class ThemeMode { System = 0, Dark = 1, Light = 2 };
+// Persisted as an int: never renumber. Rose is the default look; Dark and Light are
+// the original plain themes; Sage/Lavender/Sky/Apricot share Rose's recipe.
+enum class ThemeMode { System = 0, Dark = 1, Light = 2, Rose = 3, Sage = 4, Lavender = 5, Sky = 6, Apricot = 7 };
 enum class DupMode { MoveTop = 0, KeepPos = 1, Allow = 2 };
 
 struct Settings {
@@ -17,7 +19,7 @@ struct Settings {
   bool startInBackground = true;  // false -> popup is shown once at launch
 
   // History
-  int maxItems = 25;            // max unpinned entries (spec default 25)
+  int maxItems = 100;           // max unpinned entries (no UI: edit config.json)
   bool persist = true;          // "Save clipboard history between restarts"
   int dupMode = (int)DupMode::MoveTop;
   int autoCleanDays = 0;        // 0 = never; otherwise clear unpinned items older than N days
@@ -29,7 +31,7 @@ struct Settings {
   std::vector<wstring> excludedApps;  // lower-case exe names, e.g. "keepass.exe"
 
   // Appearance
-  int themeMode = (int)ThemeMode::Dark;  // Dark is the default theme
+  int themeMode = (int)ThemeMode::Rose;  // Rose is the default theme
   bool compactRows = true;               // reasonably compact interface by default
   bool hoverPreview = true;  // large image preview on hover (v2)
 

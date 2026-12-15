@@ -18,7 +18,7 @@ namespace {
 constexpr wchar_t kClass[] = L"ClipVaultPopup";
 
 // context menu commands
-enum { CM_ACTIVATE = 2001, CM_PIN = 2002, CM_DELETE = 2003, CM_COPY = 2004, CM_OPENPHOTO = 2005, CM_OPENLOC = 2006, CM_OPENWITH = 2007 };
+enum { CM_ACTIVATE = 2001, CM_PIN = 2002, CM_DELETE = 2003, CM_COPY = 2004, CM_OPENIMAGE = 2005 };
 
 struct PopupState {
   std::vector<Item*> view;
@@ -217,9 +217,10 @@ void DrawRow(HDC dc, Gdiplus::Graphics& g, PopupState& s, int idx, const RECT& r
     Gdiplus::SolidBrush b(Gcol(selected ? t.sel : t.hover));
     g.FillPath(&b, path.get());
     if (selected) {
-      auto ring = RoundPath(card.left + 1, card.top + 1, card.right - card.left - 2,
-                            card.bottom - card.top - 2, u.rad);
-      Gdiplus::Pen p(Gcol(t.accent), 2.0f);
+      int in = t.ringW / 2;  // keeps the ring inside the card for any width
+      auto ring = RoundPath(card.left + in, card.top + in, card.right - card.left - 2 * in,
+                            card.bottom - card.top - 2 * in, u.rad);
+      Gdiplus::Pen p(Gcol(t.stroke), (Gdiplus::REAL)t.ringW);
       g.DrawPath(&p, ring.get());
     }
   }
@@ -349,10 +350,11 @@ void Paint(HWND hwnd) {
                                 s.rcSearch.bottom - s.rcSearch.top, u.rad);
     Gdiplus::SolidBrush searchBrush(Gcol(t.surface));
     g.FillPath(&searchBrush, searchPath.get());
-    auto ringPath = RoundPath(s.rcSearch.left + 1, s.rcSearch.top + 1,
-                              s.rcSearch.right - s.rcSearch.left - 2,
-                              s.rcSearch.bottom - s.rcSearch.top - 2, u.rad);
-    Gdiplus::Pen searchPen(Gcol(t.accent), 2.0f);
+    int rin = t.ringW / 2;
+    auto ringPath = RoundPath(s.rcSearch.left + rin, s.rcSearch.top + rin,
+                              s.rcSearch.right - s.rcSearch.left - 2 * rin,
+                              s.rcSearch.bottom - s.rcSearch.top - 2 * rin, u.rad);
+    Gdiplus::Pen searchPen(Gcol(t.accent), (Gdiplus::REAL)t.ringW);
     g.DrawPath(&searchPen, ringPath.get());
     DrawGlyph(dc, s.rcSearch.left, s.rcSearch.top, u.S(36),
               s.rcSearch.bottom - s.rcSearch.top, (wchar_t)GLYPH_SEARCH, t.placeholder, u.hIcon);
@@ -521,7 +523,6 @@ bool InRect(const RECT& r, int x, int y) {
 
 // ---------------- large image hover preview ----------------
 
-bool g_openWithDialogOpen = false;            // suppress auto-hide while the app picker is up
 HWND g_hwndPreview = nullptr;                 // borderless topmost preview window
 std::unique_ptr<Gdiplus::Bitmap> g_previewBmp;  // decoded full image, only while shown
 int g_previewRow = -1;                        // view index being previewed / pending
@@ -785,7 +786,7 @@ static LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
     }
 
     case WM_ACTIVATE:
-      if (LOWORD(wParam) == WA_INACTIVE && !g_openWithDialogOpen) {
+      if (LOWORD(wParam) == WA_INACTIVE) {
         // a press on the tray icon hides us here; remember it so the tray's
         // button-up doesn't immediately reopen the popup
         if (IsWindowVisible(hwnd) && a.CursorOverTrayIcon()) a.deactivatedByTrayAt = GetTickCount64();
@@ -985,9 +986,7 @@ static LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
       AppendMenuW(m, MF_STRING, CM_COPY, L"Copy again");
       if (s.view[row]->type == ItemType::Image && !s.view[row]->imgFile.empty()) {
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(m, MF_STRING, CM_OPENPHOTO, L"Open in Photos");
-        AppendMenuW(m, MF_STRING, CM_OPENWITH, L"Open with…");
-        AppendMenuW(m, MF_STRING, CM_OPENLOC, L"Open file location");
+        AppendMenuW(m, MF_STRING, CM_OPENIMAGE, L"Open image");
       }
       AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
       AppendMenuW(m, MF_STRING | (s.view[row]->pinned ? MF_CHECKED : 0), CM_PIN,
@@ -1023,42 +1022,12 @@ static LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             InvalidateRect(hwnd, nullptr, FALSE);
           }
           break;
-        case CM_OPENPHOTO:
+        case CM_OPENIMAGE:  // opens with whatever app the user already has for images
           if (it && !it->imgFile.empty())
             ShellExecuteW(nullptr, L"open",
                           (BlobDir() + L"\\" + Utf8ToUtf16(it->imgFile)).c_str(), nullptr,
                           nullptr, SW_SHOWNORMAL);
           break;
-        case CM_OPENWITH: {
-          if (it && !it->imgFile.empty()) {
-            // system "How do you want to open this file?" picker (shell32, Win7+)
-            struct OPENASINFO_ { PCWSTR pcszFile; PCWSTR pcszClass; int oaifInFlags; };
-            using PFN = HRESULT (WINAPI *)(HWND, const OPENASINFO_ *);
-            HMODULE sh = GetModuleHandleW(L"shell32.dll");
-            PFN openWith = sh ? (PFN)(void*)GetProcAddress(sh, "SHOpenWithDialog") : nullptr;
-            wstring path = BlobDir() + L"\\" + Utf8ToUtf16(it->imgFile);
-            g_openWithDialogOpen = true;  // keep the popup visible behind the picker
-            bool launched = false;
-            if (openWith) {
-              OPENASINFO_ oi{};
-              oi.pcszFile = path.c_str();
-              oi.oaifInFlags = 0x1 | 0x4;  // allow "always use this app" + execute
-              launched = SUCCEEDED(openWith(a.hwndMain, &oi));
-            }
-            if (!launched)  // very old shell: fall back to the openas verb
-              ShellExecuteW(nullptr, L"openas", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            g_openWithDialogOpen = false;
-          }
-          break;
-        }
-        case CM_OPENLOC: {
-          if (it && !it->imgFile.empty()) {
-            wstring params = L"/select,\"" + BlobDir() + L"\\" + Utf8ToUtf16(it->imgFile) + L"\"";
-            ShellExecuteW(nullptr, L"open", L"explorer.exe", params.c_str(), nullptr,
-                          SW_SHOWNORMAL);
-          }
-          break;
-        }
         default:
           break;
       }

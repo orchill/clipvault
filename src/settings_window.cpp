@@ -1,473 +1,27 @@
+// settings_window.cpp — the settings window: a few things, one column.
+//
+// Only choices a beginner can understand live here (shortcut, startup, paste
+// behavior, remembering history, theme, privacy). Everything else keeps a sane
+// default and can be changed in config.json ("Open settings file"). Changes
+// apply immediately through App::CommitSettings() — there is no Save button —
+// and the window is fully keyboard operable with a 2 px focus ring.
 #include "settings_window.h"
 #include "app.h"
 #include "popup.h"
+#include "tutorial.h"
+#include "ui_draw.h"
 
-#include <objidl.h>
-#include <gdiplus.h>
 #include <commctrl.h>
 #include <dwmapi.h>
-#include <uxtheme.h>
+#include <shellapi.h>
+#include <windowsx.h>
+
+#include <functional>
 
 namespace cv {
 
-namespace {
-
-constexpr wchar_t kClass[] = L"ClipVaultSettings";
-// Layout tokens (DIP). Everything sits on the guide's 4 px grid.
-constexpr int kW = 480;        // default client width
-constexpr int kMinW = 460;     // minimum client width
-constexpr int kMargin = 16;    // outer margin / card inset
-constexpr int kLabelW = 168;   // label column width in "label + control" rows
-constexpr int kCtlX = kMargin + 16 + kLabelW + 8;  // control column x
-constexpr int kRow = 28;       // checkbox row pitch
-constexpr int kFieldRow = 32;  // label + combo row pitch
-constexpr int kCtlH = 28;      // combo height
-constexpr int kCheckH = 24;    // checkbox height
-
-enum CtrlId {
-  ID_STARTWIN = 1000,
-  ID_STARTBG,
-  ID_TRAY,
-  ID_HOTKEY,
-  ID_AUTOPASTE,
-  ID_MAXITEMS,
-  ID_IMAGEBUDGET,
-  ID_PERSIST,
-  ID_DUP,
-  ID_AUTOCLEAN,
-  ID_PAUSE,
-  ID_CLEAREXIT,
-  ID_EXCLUDE,
-  ID_THEME,
-  ID_HOVERPREVIEW,
-  ID_COMPACT,
-  ID_CLEARUNPIN,
-  ID_CLEARALL,
-  ID_SAVE,
-  ID_CANCEL,
-};
-
-// anchor modes for the layout table
-enum { A_LEFT = 0, A_RIGHT = 1, A_STRETCH = 2, A_BOTTOM_L = 3, A_BOTTOM_R = 4 };
-
-struct SettingsUi {
-  HWND hwnd = nullptr;
-  HWND hotkeyBtn = nullptr;
-  HWND statusLabel = nullptr;
-  bool hotkeyConflict = false;
-  bool capturing = false;
-  // Fonts are always read live from A().ui (ApplyDpi may recreate them while
-  // this window is open — caching HFONTs here would hold deleted handles).
-  HBRUSH bgBrush = nullptr, surfaceBrush = nullptr;
-  COLORREF bgFrom = 0, surfaceFrom = 0;
-  UiCtx* u = nullptr;
-};
-
-SettingsUi g_ui;
-
-struct Pending {
-  UINT mods = 0, vk = 0;
-  bool hotkeyChanged = false;
-};
-Pending g_pending;
-
-struct Section {
-  const wchar_t* title;
-  int top, bottom;  // DIP
-};
-std::vector<Section> g_sections;
-
-// layout table: every child control, DIP coordinates, anchoring
-struct Laid {
-  HWND h;
-  int xd, yd, wd, hd;
-  int anchor;
-  int fontKind;  // 0 = regular, 1 = bold (for live WM_SETFONT refresh)
-};
-std::vector<Laid> g_laid;
-int g_contentH = 0;  // total content height, DIP
-
-void RegisterLaid(HWND h, int xd, int yd, int wd, int hd, int anchor, int fontKind = 0) {
-  g_laid.push_back({h, xd, yd, wd, hd, anchor, fontKind});
-}
-
-// Re-send current fonts after a theme/DPI change recreated them under us.
-void RefreshFonts() {
-  if (!g_ui.u) return;
-  for (auto& L : g_laid)
-    SendMessageW(L.h, WM_SETFONT, (WPARAM)(L.fontKind ? g_ui.u->hUiBold : g_ui.u->hUi), TRUE);
-  InvalidateRect(g_ui.hwnd, nullptr, TRUE);
-}
-
-HBRUSH ThemedBrush(HBRUSH& brush, COLORREF& from, COLORREF now) {
-  if (!brush || from != now) {  // theme switch: rebuild, don't reuse
-    if (brush) DeleteObject(brush);
-    brush = CreateSolidBrush(now);
-    from = now;
-  }
-  return brush;
-}
-
-void Reposition() {
-  if (!g_ui.hwnd || !g_ui.u) return;
-  UiCtx& u = *g_ui.u;
-  RECT rc;
-  GetClientRect(g_ui.hwnd, &rc);
-  int cw = rc.right, ch = rc.bottom;
-  for (auto& L : g_laid) {
-    int x, y, w, h;
-    switch (L.anchor) {
-      case A_RIGHT:
-        x = cw - u.S(L.xd) - u.S(L.wd); y = u.S(L.yd); w = u.S(L.wd); h = u.S(L.hd); break;
-      case A_STRETCH:
-        // keep the card's inner padding (16 DIP) on the right side too
-        x = u.S(L.xd); y = u.S(L.yd); w = cw - u.S(L.xd) - u.S(kMargin + 16); h = u.S(L.hd); break;
-      case A_BOTTOM_L:
-        x = u.S(L.xd); y = ch - u.S(L.yd); w = u.S(L.wd); h = u.S(L.hd); break;
-      case A_BOTTOM_R:
-        x = cw - u.S(L.xd) - u.S(L.wd); y = ch - u.S(L.yd); w = u.S(L.wd); h = u.S(L.hd); break;
-      default:
-        x = u.S(L.xd); y = u.S(L.yd); w = u.S(L.wd); h = u.S(L.hd);
-    }
-    SetWindowPos(L.h, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
-  }
-}
-
-// ---------------- control helpers ----------------
-void UpdateHotkeyStatus();
-
-void SetCtrlTheme(HWND h, const wchar_t* theme = L"DarkMode_Explorer") {
-  // Dark visual styles draw their own (white) label text — they must only be
-  // applied in the dark theme, otherwise light-mode labels become unreadable.
-  if (!g_ui.u || !g_ui.u->th.dark) return;
-  SetWindowTheme(h, theme, nullptr);
-}
-
-HWND AddCheck(HWND parent, int id, const wchar_t* label, int xd, int yd, int wd) {
-  UiCtx& u = *g_ui.u;
-  HWND h = CreateWindowExW(0, L"BUTTON", label,
-                           WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, u.S(xd),
-                           u.S(yd), u.S(wd), u.S(kCheckH), parent, (HMENU)(INT_PTR)id, nullptr,
-                           nullptr);
-  SendMessageW(h, WM_SETFONT, (WPARAM)u.hUi, TRUE);
-  SetCtrlTheme(h);
-  RegisterLaid(h, xd, yd, wd, kCheckH, A_LEFT);
-  return h;
-}
-
-HWND AddLabel(HWND parent, const wchar_t* text, int xd, int yd, int wd, int hd, bool bold) {
-  UiCtx& u = *g_ui.u;
-  HWND h = CreateWindowExW(0, L"STATIC", text, WS_CHILD | WS_VISIBLE, u.S(xd), u.S(yd),
-                           u.S(wd), u.S(hd), parent, nullptr, nullptr, nullptr);
-  SendMessageW(h, WM_SETFONT, (WPARAM)(bold ? u.hUiBold : u.hUi), TRUE);
-  RegisterLaid(h, xd, yd, wd, hd, A_LEFT, bold ? 1 : 0);
-  return h;
-}
-
-HWND AddCombo(HWND parent, int id, int xd, int yd, int wd) {
-  UiCtx& u = *g_ui.u;
-  HWND h = CreateWindowExW(WS_EX_CLIENTEDGE, L"COMBOBOX", L"",
-                           WS_CHILD | WS_VISIBLE | WS_TABSTOP | CBS_DROPDOWNLIST,
-                           u.S(xd), u.S(yd), u.S(wd), u.S(240), parent,
-                           (HMENU)(INT_PTR)id, nullptr, nullptr);
-  SendMessageW(h, WM_SETFONT, (WPARAM)u.hUi, TRUE);
-  SetCtrlTheme(h, L"DarkMode_CFD");
-  RegisterLaid(h, xd, yd, wd, kCtlH, A_LEFT);
-  return h;
-}
-
-HWND AddButton(HWND parent, int id, const wchar_t* label, int xd, int yd, int wd, int hd,
-               int anchor) {
-  UiCtx& u = *g_ui.u;
-  HWND h = CreateWindowExW(0, L"BUTTON", label,
-                           WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | BS_OWNERDRAW,
-                           u.S(xd), u.S(yd), u.S(wd), u.S(hd), parent,
-                           (HMENU)(INT_PTR)id, nullptr, nullptr);
-  SendMessageW(h, WM_SETFONT, (WPARAM)u.hUi, TRUE);
-  RegisterLaid(h, xd, yd, wd, hd, anchor);
-  return h;
-}
-
-void AddComboItem(HWND h, const wchar_t* text) { SendMessageW(h, CB_ADDSTRING, 0, (LPARAM)text); }
-
-int ComboSel(HWND h) { return (int)SendMessageW(h, CB_GETCURSEL, 0, 0); }
-void ComboSetSel(HWND h, int idx) { SendMessageW(h, CB_SETCURSEL, idx, 0); }
-
-// ---------------- owner-drawn buttons ----------------
-
-void PaintButton(HWND hwnd, DRAWITEMSTRUCT* dis) {
-  UiCtx& u = *g_ui.u;
-  Theme& t = u.th;
-  HDC dc = dis->hDC;
-  RECT rc = dis->rcItem;
-  int id = (int)dis->CtlID;
-  bool pressed = (dis->itemState & ODS_SELECTED) != 0;
-  bool hotkey = id == ID_HOTKEY;
-
-  wchar_t text[128];
-  GetWindowTextW(dis->hwndItem, text, 128);
-
-  // parent-background fill over the whole item rect first, so the corners
-  // outside the rounded path are correct regardless of the class brush
-  HBRUSH bg = CreateSolidBrush(t.bg);
-  FillRect(dc, &rc, bg);
-  DeleteObject(bg);
-
-  auto path = [&](int inset) {
-    auto p = std::make_unique<Gdiplus::GraphicsPath>();
-    int x = rc.left + inset, y = rc.top + inset;
-    int w = rc.right - rc.left - inset * 2, h = rc.bottom - rc.top - inset * 2;
-    int r = u.rad;  // control radius (6)
-    int d = r * 2;
-    if (d > w) d = w;
-    if (d > h) d = h;
-    p->AddArc(x, y, d, d, 180, 90);
-    p->AddArc(x + w - d, y, d, d, 270, 90);
-    p->AddArc(x + w - d, y + h - d, d, d, 0, 90);
-    p->AddArc(x, y + h - d, d, d, 90, 90);
-    p->CloseFigure();
-    return p;
-  };
-
-  Gdiplus::Graphics g(dc);
-  g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-  COLORREF fill, border, txt;
-  if (hotkey) {
-    fill = t.surface;
-    border = g_ui.capturing ? t.accent : t.sep;
-    txt = g_ui.capturing ? t.accent : t.text;
-  } else if (id == ID_SAVE) {
-    fill = pressed ? Mix(t.accent, t.bg, 30) : t.accent;  // the one filled primary
-    border = fill;
-    txt = t.chipText;
-  } else if (id == ID_CLEARALL || id == ID_CLEARUNPIN) {
-    fill = pressed ? t.hover : t.surface;
-    border = t.sep;
-    txt = id == ID_CLEARALL ? t.error : t.text;  // danger variant for the destructive one
-  } else {
-    fill = pressed ? t.hover : t.surface;
-    border = t.sep;
-    txt = t.text;
-  }
-
-  // keyboard focus gets the guide's 2 px accent ring (never removed)
-  bool focused = (dis->itemState & ODS_FOCUS) != 0 && !hotkey && id != ID_SAVE;
-  if (focused) border = t.accent;
-  auto p = path(0);
-  Gdiplus::SolidBrush b(Gdiplus::Color(GetRValue(fill), GetGValue(fill), GetBValue(fill)));
-  g.FillPath(&b, p.get());
-  bool ring = (hotkey && g_ui.capturing) || focused;
-  auto pb = path(ring ? 1 : 0);
-  Gdiplus::Pen pen(Gdiplus::Color(GetRValue(border), GetGValue(border), GetBValue(border)),
-                   ring ? 2.0f : 1.0f);
-  g.DrawPath(&pen, pb.get());
-
-  SetBkMode(dc, TRANSPARENT);
-  SetTextColor(dc, txt);
-  HFONT old = (HFONT)SelectObject(dc, id == ID_SAVE ? u.hUiBold : u.hUi);
-  DrawTextW(dc, text, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-  SelectObject(dc, old);
-}
-
-// ---------------- values ----------------
-
-// Reflect whether the shown shortcut can actually be registered. An unchanged
-// combo keeps the app's real registration state; a new combo is probed against
-// the system (it cannot collide with our own id-1 registration unless identical).
-void UpdateHotkeyStatus() {
-  if (!g_ui.statusLabel) return;
-  Settings& st = Settings::I();
-  UINT mods = g_pending.hotkeyChanged ? g_pending.mods : st.hotkeyMods;
-  UINT vk = g_pending.hotkeyChanged ? g_pending.vk : st.hotkeyVk;
-  bool unchanged = !g_pending.hotkeyChanged || (mods == st.hotkeyMods && vk == st.hotkeyVk);
-  bool ok = unchanged ? A().hotkeyOk
-                      : RegisterHotKey(g_ui.hwnd, 0x7FFF, mods | MOD_NOREPEAT, vk) != 0;
-  if (!unchanged && ok) UnregisterHotKey(g_ui.hwnd, 0x7FFF);
-  g_ui.hotkeyConflict = !ok;
-  SetWindowTextW(g_ui.statusLabel,
-                 ok ? L"" : L"This shortcut is already in use by another program.");
-  InvalidateRect(g_ui.statusLabel, nullptr, TRUE);
-}
-
-void LoadValues() {
-  Settings& s = Settings::I();
-  auto chk = [&](int id, bool v) {
-    CheckDlgButton(g_ui.hwnd, id, v ? BST_CHECKED : BST_UNCHECKED);
-  };
-  chk(ID_STARTWIN, s.startWithWindows);
-  chk(ID_STARTBG, s.startInBackground);
-  chk(ID_TRAY, s.showTray);
-  chk(ID_AUTOPASTE, s.autoPaste);
-  chk(ID_PERSIST, s.persist);
-  chk(ID_PAUSE, s.pauseMonitoring);
-  chk(ID_CLEAREXIT, s.clearOnExit);
-  chk(ID_COMPACT, s.compactRows);
-  chk(ID_HOVERPREVIEW, s.hoverPreview);
-
-  HWND cb;
-  cb = GetDlgItem(g_ui.hwnd, ID_MAXITEMS);
-  ComboSetSel(cb, s.maxItems <= 25 ? 0 : s.maxItems <= 50 ? 1 : s.maxItems <= 100 ? 2
-                                                     : s.maxItems <= 200          ? 3
-                                                                                  : 4);
-  cb = GetDlgItem(g_ui.hwnd, ID_IMAGEBUDGET);
-  ComboSetSel(cb, s.maxImageMB <= 100 ? 0 : s.maxImageMB <= 200 ? 1
-                                              : s.maxImageMB <= 500 ? 2
-                                                                    : 3);
-  cb = GetDlgItem(g_ui.hwnd, ID_DUP);
-  ComboSetSel(cb, s.dupMode);
-  cb = GetDlgItem(g_ui.hwnd, ID_AUTOCLEAN);
-  ComboSetSel(cb, s.autoCleanDays == 0 ? 0 : s.autoCleanDays <= 1 ? 1
-                                                     : s.autoCleanDays <= 3 ? 2
-                                                     : s.autoCleanDays <= 7 ? 3 : 4);
-  cb = GetDlgItem(g_ui.hwnd, ID_THEME);
-  ComboSetSel(cb, s.themeMode);
-
-  SetWindowTextW(g_ui.hotkeyBtn, HotkeyToString(s.hotkeyMods, s.hotkeyVk).c_str());
-  InvalidateRect(g_ui.hotkeyBtn, nullptr, TRUE);
-  UpdateHotkeyStatus();
-
-  wstring excl;
-  for (auto& e : s.excludedApps) {
-    excl += e;
-    excl += L"\r\n";
-  }
-  SetWindowTextW(GetDlgItem(g_ui.hwnd, ID_EXCLUDE), excl.c_str());
-}
-
-void SaveValues() {
-  Settings& s = Settings::I();
-  // A new shortcut another program already owns would leave the user with no
-  // working shortcut at all: refuse to save until it is changed or reverted.
-  bool newCombo = g_pending.hotkeyChanged &&
-                  (g_pending.mods != s.hotkeyMods || g_pending.vk != s.hotkeyVk);
-  if (newCombo) UpdateHotkeyStatus();  // re-probe: the other app may have exited
-  if (newCombo && g_ui.hotkeyConflict) {
-    MessageBoxW(g_ui.hwnd,
-                L"The shortcut you picked is already used by another program, so it "
-                L"would not work.\n\nClick the shortcut box and press a different "
-                L"combination, or press Esc there to keep the current one.",
-                L"ClipVault", MB_OK | MB_ICONWARNING);
-    return;
-  }
-  auto chk = [&](int id) { return IsDlgButtonChecked(g_ui.hwnd, id) == BST_CHECKED; };
-  s.startWithWindows = chk(ID_STARTWIN);
-  s.startInBackground = chk(ID_STARTBG);
-  s.showTray = chk(ID_TRAY);
-  s.autoPaste = chk(ID_AUTOPASTE);
-  s.persist = chk(ID_PERSIST);
-  s.pauseMonitoring = chk(ID_PAUSE);
-  s.clearOnExit = chk(ID_CLEAREXIT);
-  s.compactRows = chk(ID_COMPACT);
-  s.hoverPreview = chk(ID_HOVERPREVIEW);
-
-  static const int items[5] = {25, 50, 100, 200, 500};
-  int sel = ComboSel(GetDlgItem(g_ui.hwnd, ID_MAXITEMS));
-  if (sel >= 0 && sel < 5) s.maxItems = items[sel];
-  static const int budgets[4] = {100, 200, 500, 1024};
-  sel = ComboSel(GetDlgItem(g_ui.hwnd, ID_IMAGEBUDGET));
-  if (sel >= 0 && sel < 4) s.maxImageMB = budgets[sel];
-  sel = ComboSel(GetDlgItem(g_ui.hwnd, ID_DUP));
-  if (sel >= 0) s.dupMode = sel;
-  static const int days[5] = {0, 1, 3, 7, 30};
-  sel = ComboSel(GetDlgItem(g_ui.hwnd, ID_AUTOCLEAN));
-  if (sel >= 0 && sel < 5) s.autoCleanDays = days[sel];
-  sel = ComboSel(GetDlgItem(g_ui.hwnd, ID_THEME));
-  if (sel >= 0) s.themeMode = sel;
-
-  if (g_pending.hotkeyChanged) {
-    s.hotkeyMods = g_pending.mods;
-    s.hotkeyVk = g_pending.vk;
-  }
-
-  wchar_t buf[4096];
-  GetWindowTextW(GetDlgItem(g_ui.hwnd, ID_EXCLUDE), buf, 4096);
-  s.excludedApps.clear();
-  wchar_t* ctx = nullptr;
-  wchar_t* tok = wcstok_s(buf, L"\r\n", &ctx);
-  while (tok) {
-    wstring t = ToLowerW(tok);
-    size_t b = t.find_first_not_of(L" \t");
-    if (b != wstring::npos) {
-      size_t e = t.find_last_not_of(L" \t");
-      s.excludedApps.push_back(t.substr(b, e - b + 1));
-    }
-    tok = wcstok_s(nullptr, L"\r\n", &ctx);
-  }
-
-  s.Save();
-  s.ApplyRunKey();
-  PostMessageW(A().hwndMain, WM_APP_SETTINGS_SAVED, 0, 0);
-  DestroyWindow(g_ui.hwnd);
-}
-
-// ---------------- hotkey capture ----------------
-
-LRESULT CALLBACK HotkeyBtnProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
-  switch (m) {
-    case WM_SYSCHAR:  // Alt+key: no menu here, so DefWindowProc would only beep
-      if (g_ui.capturing || (GetKeyState(VK_MENU) & 0x8000)) return 0;
-      break;
-    case WM_SYSKEYUP:  // releasing Alt after a capture must not enter menu mode
-      if (w == VK_MENU || w == VK_F10) return 0;
-      break;
-    case WM_KEYDOWN:
-    case WM_SYSKEYDOWN: {  // Alt combinations arrive as WM_SYSKEYDOWN
-      if (!g_ui.capturing) break;
-      UINT vk = (UINT)w;
-      if (vk == VK_ESCAPE) {
-        g_ui.capturing = false;
-        Settings& s = Settings::I();
-        SetWindowTextW(h, HotkeyToString(s.hotkeyMods, s.hotkeyVk).c_str());
-        InvalidateRect(h, nullptr, TRUE);
-        return 0;
-      }
-      if (vk == VK_CONTROL || vk == VK_SHIFT || vk == VK_MENU || vk == VK_LWIN ||
-          vk == VK_RWIN)
-        return 0;
-      UINT mods = 0;
-      if (GetKeyState(VK_CONTROL) & 0x8000) mods |= MOD_CONTROL;
-      if (GetKeyState(VK_MENU) & 0x8000) mods |= MOD_ALT;
-      if (GetKeyState(VK_SHIFT) & 0x8000) mods |= MOD_SHIFT;
-      if (GetKeyState(VK_LWIN) & 0x8000 || GetKeyState(VK_RWIN) & 0x8000) mods |= MOD_WIN;
-      if (!mods) return 0;  // require a modifier so the hotkey cannot eat typing
-      g_pending.mods = mods;
-      g_pending.vk = vk;
-      g_pending.hotkeyChanged = true;
-      g_ui.capturing = false;
-      SetWindowTextW(h, HotkeyToString(mods, vk).c_str());
-      InvalidateRect(h, nullptr, TRUE);
-      UpdateHotkeyStatus();
-      return 0;
-    }
-    case WM_SETFOCUS: {
-      if (g_ui.capturing) break;
-      g_ui.capturing = true;
-      SetWindowTextW(h, L"Press keys…  (Esc cancels)");
-      InvalidateRect(h, nullptr, TRUE);
-      DefSubclassProc(h, m, w, l);
-      return 0;
-    }
-    case WM_KILLFOCUS: {
-      if (g_ui.capturing) {
-        g_ui.capturing = false;
-        Settings& s = Settings::I();
-        SetWindowTextW(h, HotkeyToString(s.hotkeyMods, s.hotkeyVk).c_str());
-        InvalidateRect(h, nullptr, TRUE);
-      }
-      break;
-    }
-  }
-  return DefSubclassProc(h, m, w, l);
-}
-
-// ---------------- window proc ----------------
-
-// Title bar: dark/light flag plus themed caption, text and border colors.
-// The color attributes (34/35/36) are Windows 11; older systems reject them
-// harmlessly and keep the standard caption.
-void ApplyDwmFrame(HWND hwnd) {
-  if (!g_ui.u) return;
-  Theme& t = g_ui.u->th;
+namespace draw {
+void ApplyThemedFrame(HWND hwnd, const Theme& t) {
   BOOL dark = t.dark ? TRUE : FALSE;
   DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
   DWORD pref = 2;
@@ -477,315 +31,753 @@ void ApplyDwmFrame(HWND hwnd) {
   DwmSetWindowAttribute(hwnd, 36, &text, sizeof(text));
   DwmSetWindowAttribute(hwnd, 34, &border, sizeof(border));
 }
+}  // namespace draw
+
+namespace {
+
+using namespace draw;
+
+constexpr wchar_t kClass[] = L"ClipVaultSettings";
+constexpr wchar_t kVersionText[] = L"ClipVault 1.5.0";
+
+// Layout tokens (DIP, 4 px grid)
+constexpr int kClientW = 440;
+constexpr int kMargin = 24;
+constexpr int kColW = kClientW - 2 * kMargin;
+constexpr int kRowH = 36;
+constexpr int kHeadH = 28;
+constexpr int kGap = 16;
+constexpr int kCtlH = 32;
+
+constexpr int ID_EXCLUDE = 2000;
+constexpr UINT WM_APP_FOCUSMOVE = WM_APP + 20;  // from the edit subclass; wParam: 1 = backwards
+
+enum class Kind { Toggle, Swatch, Button, Link, Hotkey, Edit };
+
+struct Control {
+  Kind kind = Kind::Toggle;
+  std::wstring label;
+  RECT r{};    // visible control (px)
+  RECT hit{};  // clickable area (px)
+  RECT labelR{};
+  RECT nameR{};  // Swatch: where the current theme name is written
+  std::vector<std::wstring> opts;
+  std::vector<RECT> sub;  // Swatch: one circle per theme
+  std::function<int()> get;
+  std::function<void(int)> set;
+  std::function<void()> act;
+};
+
+struct TextBlock {
+  std::wstring text;
+  RECT r;
+  bool heading;
+};
+
+struct State {
+  HWND hwnd = nullptr;
+  HWND edit = nullptr;
+  std::vector<Control> c;
+  std::vector<TextBlock> texts;
+  RECT rcStatus{};
+  RECT rcEdit{};
+  RECT rcFooterLine{};
+  RECT rcVersion{};
+  std::wstring status;
+  int focus = -1;
+  int hover = -1;
+  int hoverSub = -1;
+  bool capturing = false;
+  bool kbdFocus = false;  // focus ring only after keyboard navigation (focus-visible)
+  int clientH = 0;
+  HBRUSH surfaceBrush = nullptr;
+  COLORREF surfaceFrom = 0;
+};
+State g;
+
+UiCtx& U() { return A().ui; }
+int S(int dip) { return U().S(dip); }
+
+int TW(HFONT f, const std::wstring& s) {
+  HDC dc = GetDC(g.hwnd);
+  int w = TextW(dc, f, s);
+  ReleaseDC(g.hwnd, dc);
+  return w;
+}
+
+// The themes offered as swatches, in display order. `mode` is the persisted
+// ThemeMode value, so the order here is free to differ from the enum.
+struct ThemeChoice {
+  int mode;
+  const wchar_t* name;
+};
+const ThemeChoice kThemes[] = {
+    {(int)ThemeMode::Rose, L"Rose"},       {(int)ThemeMode::Sage, L"Sage"},
+    {(int)ThemeMode::Lavender, L"Lavender"}, {(int)ThemeMode::Sky, L"Sky"},
+    {(int)ThemeMode::Apricot, L"Apricot"}, {(int)ThemeMode::Dark, L"Dark"},
+    {(int)ThemeMode::Light, L"Light"},     {(int)ThemeMode::System, L"Match Windows"}};
+constexpr int kThemeCount = (int)(sizeof(kThemes) / sizeof(kThemes[0]));
+
+int ThemeIndex(int mode) {
+  for (int i = 0; i < kThemeCount; i++)
+    if (kThemes[i].mode == mode) return i;
+  return 0;
+}
+
+// ---------------------------------------------------------------- setting bindings
+
+std::function<int()> GetB(bool Settings::*m) {
+  return [m] { return Settings::I().*m ? 1 : 0; };
+}
+std::function<void(int)> SetB(bool Settings::*m) {
+  return [m](int v) {
+    Settings::I().*m = v != 0;
+    A().CommitSettings();
+  };
+}
+
+void CommitExcluded() {
+  if (!g.edit) return;
+  int n = GetWindowTextLengthW(g.edit);
+  if (n > 4000) n = 4000;
+  std::vector<wchar_t> buf((size_t)n + 1);
+  GetWindowTextW(g.edit, buf.data(), n + 1);
+  std::vector<std::wstring> list;
+  wchar_t* ctx = nullptr;
+  wchar_t* tok = wcstok_s(buf.data(), L"\r\n", &ctx);
+  while (tok) {
+    std::wstring t = ToLowerW(tok);
+    size_t b = t.find_first_not_of(L" \t");
+    if (b != std::wstring::npos) {
+      size_t e = t.find_last_not_of(L" \t");
+      list.push_back(t.substr(b, e - b + 1));
+    }
+    tok = wcstok_s(nullptr, L"\r\n", &ctx);
+  }
+  Settings& s = Settings::I();
+  if (list != s.excludedApps) {
+    s.excludedApps = list;
+    A().CommitSettings();
+  }
+}
+
+void LoadExcluded() {
+  std::wstring text;
+  for (auto& e : Settings::I().excludedApps) {
+    text += e;
+    text += L"\r\n";
+  }
+  SetWindowTextW(g.edit, text.c_str());
+}
+
+void OpenSettingsFile() {
+  Settings::I().Save();  // make sure the file exists
+  std::wstring path = DataDir() + L"\\config.json";
+  HINSTANCE r = ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+  if ((INT_PTR)r <= 32)
+    ShellExecuteW(nullptr, L"open", L"notepad.exe", path.c_str(), nullptr, SW_SHOWNORMAL);
+}
+
+// ---------------------------------------------------------------- layout
+
+void Build() {
+  g.c.clear();
+  g.texts.clear();
+  g.focus = -1;
+  g.hover = -1;
+
+  const int colW = S(kColW);
+  const int x = S(kMargin);
+  const int rowH = S(kRowH);
+  const int ctlH = S(kCtlH);
+  int y = S(24);
+
+  auto heading = [&](const wchar_t* title) {
+    g.texts.push_back({title, {x, y, x + colW, y + S(kHeadH)}, true});
+    y += S(kHeadH);
+  };
+
+  auto toggle = [&](const wchar_t* label, std::function<int()> get, std::function<void(int)> set) {
+    Control c;
+    c.kind = Kind::Toggle;
+    c.label = label;
+    int tw = S(40), th = S(22);
+    int ty = y + (rowH - th) / 2;
+    c.r = {x + colW - tw, ty, x + colW, ty + th};
+    c.hit = {x, y, x + colW, y + rowH};
+    c.labelR = {x, y, c.r.left - S(12), y + rowH};
+    c.get = get;
+    c.set = set;
+    g.c.push_back(c);
+    y += rowH;
+  };
+
+  // ---- General ----
+  heading(L"General");
+  {
+    Control c;
+    c.kind = Kind::Hotkey;
+    c.label = L"Open ClipVault with";
+    int cw = S(176);
+    int cy = y + (rowH - ctlH) / 2;
+    c.r = {x + colW - cw, cy, x + colW, cy + ctlH};
+    c.hit = c.r;
+    c.labelR = {x, y, c.r.left - S(12), y + rowH};
+    g.c.push_back(c);
+    y += rowH;
+    g.rcStatus = {x, y, x + colW, y + S(20)};
+    y += S(20) + S(8);
+  }
+  toggle(L"Start with Windows", GetB(&Settings::startWithWindows),
+         SetB(&Settings::startWithWindows));
+  toggle(L"Paste when I press Enter", GetB(&Settings::autoPaste), SetB(&Settings::autoPaste));
+  toggle(L"Remember history after restart", GetB(&Settings::persist), SetB(&Settings::persist));
+  y += S(kGap);
+
+  // ---- Appearance ----
+  heading(L"Appearance");
+  {
+    Control c;
+    c.kind = Kind::Swatch;
+    c.label = L"Theme";
+    c.labelR = {x, y, x + colW / 2, y + rowH};
+    c.nameR = {x + colW / 2, y, x + colW, y + rowH};
+    y += rowH;
+    int d = S(28);
+    int gap = (colW - 2 * S(4) - kThemeCount * d) / (kThemeCount - 1);  // spread across the row
+    if (gap < S(4)) gap = S(4);
+    int sx = x + S(4);
+    for (int i = 0; i < kThemeCount; i++) {
+      c.sub.push_back({sx, y + S(6), sx + d, y + S(6) + d});
+      c.opts.push_back(kThemes[i].name);
+      sx += d + gap;
+    }
+    c.r = {x, y, x + colW, y + S(40)};
+    c.hit = c.r;
+    c.get = [] { return ThemeIndex(Settings::I().themeMode); };
+    c.set = [](int i) {
+      Settings::I().themeMode = kThemes[i].mode;
+      A().CommitSettings();
+    };
+    g.c.push_back(c);
+    y += S(40) + S(kGap);
+  }
+
+  // ---- Privacy ----
+  heading(L"Privacy");
+  g.texts.push_back({L"Apps to ignore — one name per line, e.g. keepass.exe. "
+                     L"Nothing copied from them is saved.",
+                     {x, y + S(2), x + colW, y + S(2) + S(40)}, false});
+  y += S(44);
+  {
+    Control c;
+    c.kind = Kind::Edit;
+    g.rcEdit = {x, y, x + colW, y + S(72)};
+    c.r = g.rcEdit;
+    c.hit = g.rcEdit;
+    g.c.push_back(c);
+    y += S(72) + S(12);
+  }
+  {
+    Control c;
+    c.kind = Kind::Button;
+    c.label = L"Clear history…";
+    int w = TW(U().hUi, c.label) + S(32);
+    c.r = {x, y, x + w, y + ctlH};
+    c.hit = c.r;
+    c.act = [] { A().ConfirmClearHistory(g.hwnd); };
+    g.c.push_back(c);
+    y += ctlH;
+  }
+
+  // ---- footer ----
+  int yFoot = y + S(24);
+  g.rcFooterLine = {x, yFoot, x + colW, yFoot + 1};
+  int fy = yFoot + S(12);
+  g.rcVersion = {x, fy, x + S(140), fy + S(24)};
+  int right = x + colW;
+  auto link = [&](const wchar_t* label, std::function<void()> act) {
+    Control c;
+    c.kind = Kind::Link;
+    c.label = label;
+    int w = TW(U().hUi, c.label);
+    c.r = {right - w, fy, right, fy + S(24)};
+    c.hit = Grow(c.r, S(4));
+    c.act = act;
+    g.c.push_back(c);
+    right -= w + S(20);
+  };
+  link(L"Open settings file", OpenSettingsFile);
+  link(L"How it works", [] { ShowTutorial(); });
+  g.clientH = fy + S(24) + S(16);
+
+  if (g.edit) {
+    MoveWindow(g.edit, g.rcEdit.left + S(10), g.rcEdit.top + S(8),
+               (g.rcEdit.right - g.rcEdit.left) - S(20), (g.rcEdit.bottom - g.rcEdit.top) - S(16),
+               TRUE);
+  }
+  g.status = A().hotkeyOk ? L"" : L"The current shortcut is in use by another program.";
+}
+
+// ---------------------------------------------------------------- painting
+
+void DrawSwatch(Gdiplus::Graphics& gr, const RECT& c, int mode, const Theme& cur) {
+  Gdiplus::SolidBrush fill(Gc(0));
+  int w = c.right - c.left, h = c.bottom - c.top;
+  if (mode == (int)ThemeMode::System) {  // half dark, half light
+    Theme d = BuildTheme((int)ThemeMode::Dark), l = BuildTheme((int)ThemeMode::Light);
+    Gdiplus::SolidBrush bl(Gc(d.bg)), br(Gc(l.bg));
+    gr.FillPie(&bl, (int)c.left, (int)c.top, w, h, 90, 180);
+    gr.FillPie(&br, (int)c.left, (int)c.top, w, h, 270, 180);
+  } else {
+    Theme t = BuildTheme(mode);
+    // accent themes show their accent; Dark/Light show their window color
+    COLORREF col = mode == (int)ThemeMode::Dark || mode == (int)ThemeMode::Light ? t.bg : t.accent;
+    Gdiplus::SolidBrush b(Gc(col));
+    gr.FillEllipse(&b, (int)c.left, (int)c.top, w, h);
+  }
+  Gdiplus::Pen edge(Gc(cur.scrollbar), 1.0f);
+  gr.DrawEllipse(&edge, (int)c.left, (int)c.top, w - 1, h - 1);
+}
+
+void PaintControl(HDC dc, Gdiplus::Graphics& gr, int i) {
+  UiCtx& u = U();
+  Theme& t = u.th;
+  Control& c = g.c[i];
+  bool hov = g.hover == i;
+  bool focused = g.focus == i && g.kbdFocus && GetFocus() == g.hwnd;
+  const int rad = u.rad;
+
+  if (!c.label.empty() && c.kind != Kind::Button && c.kind != Kind::Link) {
+    Txt(dc, u.hUi, t.text, c.labelR, c.label, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+  }
+
+  switch (c.kind) {
+    case Kind::Toggle: {
+      bool on = c.get() != 0;
+      RECT r = c.r;
+      int rr = (r.bottom - r.top) / 2;
+      FillRR(gr, r, rr, on ? t.accent : t.surface);
+      if (!on) StrokeRR(gr, r, rr, t.scrollbar, 1);
+      int kd = (r.bottom - r.top) - S(8);
+      int kx = on ? r.right - S(4) - kd : r.left + S(4);
+      Gdiplus::SolidBrush kb(Gc(on ? t.chipText : t.textDim));
+      gr.FillEllipse(&kb, kx, (int)r.top + S(4), kd, kd);
+      if (focused) StrokeRR(gr, Grow(r, S(3)), rr + S(3), t.accent, 2);
+      break;
+    }
+    case Kind::Swatch: {
+      int cur = c.get();
+      int shown = hov && g.hoverSub >= 0 ? g.hoverSub : cur;
+      Txt(dc, u.hUi, t.textDim, c.nameR, c.opts[shown], DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+      for (int k = 0; k < (int)c.sub.size(); k++) {
+        RECT s = c.sub[k];
+        DrawSwatch(gr, s, kThemes[k].mode, t);
+        if (k == cur) {  // selected: a ring of the text color, offset from the circle
+          Gdiplus::Pen sel(Gc(t.text), 2.0f);
+          RECT o = Grow(s, S(4));
+          gr.DrawEllipse(&sel, (int)o.left + 1, (int)o.top + 1, (int)(o.right - o.left) - 2, (int)(o.bottom - o.top) - 2);
+        }
+        if (focused && k == cur) {
+          Gdiplus::Pen f(Gc(t.accent), 2.0f);
+          RECT o = Grow(s, S(8));
+          gr.DrawEllipse(&f, (int)o.left + 1, (int)o.top + 1, (int)(o.right - o.left) - 2, (int)(o.bottom - o.top) - 2);
+        }
+      }
+      break;
+    }
+    case Kind::Button: {
+      FillRR(gr, c.r, rad, hov ? t.hover : t.surface);
+      StrokeRR(gr, c.r, rad, t.sep, 1);
+      Txt(dc, u.hUi, t.text, c.r, c.label, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+      if (focused) StrokeRR(gr, Grow(c.r, S(2)), rad + S(2), t.accent, 2);
+      break;
+    }
+    case Kind::Link: {
+      Txt(dc, u.hUi, t.accent, c.r, c.label, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+      if (hov) {
+        Gdiplus::Pen pen(Gc(t.accent), 1.0f);
+        gr.DrawLine(&pen, (int)c.r.left, (int)(c.r.bottom - S(4)), (int)c.r.right,
+                    (int)(c.r.bottom - S(4)));
+      }
+      if (focused) StrokeRR(gr, Grow(c.r, S(4)), rad, t.accent, 2);
+      break;
+    }
+    case Kind::Hotkey: {
+      Settings& s = Settings::I();
+      FillRR(gr, c.r, rad, hov && !g.capturing ? t.hover : t.surface);
+      StrokeRR(gr, c.r, rad, g.capturing ? t.accent : t.sep, g.capturing ? 2 : 1);
+      std::wstring txt = g.capturing ? L"Press keys…  (Esc cancels)"
+                                     : HotkeyToString(s.hotkeyMods, s.hotkeyVk);
+      Txt(dc, g.capturing ? u.hUiSmall : u.hUi, g.capturing ? t.accent : t.text, c.r, txt,
+          DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+      if (focused && !g.capturing) StrokeRR(gr, Grow(c.r, S(2)), rad + S(2), t.accent, 2);
+      break;
+    }
+    case Kind::Edit: {
+      FillRR(gr, c.r, rad, t.surface);
+      bool editFocus = GetFocus() == g.edit;
+      StrokeRR(gr, c.r, rad, editFocus ? t.accent : t.sep, editFocus ? 2 : 1);
+      break;
+    }
+  }
+}
+
+void Paint(HWND hwnd) {
+  UiCtx& u = U();
+  Theme& t = u.th;
+  PAINTSTRUCT ps;
+  HDC wdc = BeginPaint(hwnd, &ps);
+  RECT rc;
+  GetClientRect(hwnd, &rc);
+  HDC dc = CreateCompatibleDC(wdc);
+  HBITMAP bmp = CreateCompatibleBitmap(wdc, rc.right, rc.bottom);
+  HGDIOBJ oldBmp = SelectObject(dc, bmp);
+
+  HBRUSH bg = CreateSolidBrush(t.bg);
+  FillRect(dc, &rc, bg);
+  DeleteObject(bg);
+
+  {
+    Gdiplus::Graphics gr(dc);
+    gr.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+
+    for (auto& tb : g.texts) {
+      if (tb.heading)
+        Txt(dc, u.hUiBold, t.textDim, tb.r, tb.text, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+      else
+        Txt(dc, u.hUiSmall, t.textDim, tb.r, tb.text, DT_LEFT | DT_TOP | DT_WORDBREAK);
+    }
+    if (!g.status.empty())
+      Txt(dc, u.hUiSmall, t.error, g.rcStatus, g.status, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    for (int i = 0; i < (int)g.c.size(); i++) PaintControl(dc, gr, i);
+
+    Gdiplus::SolidBrush line(Gc(t.sep));
+    gr.FillRectangle(&line, g.rcFooterLine.left, g.rcFooterLine.top,
+                     g.rcFooterLine.right - g.rcFooterLine.left, 1);
+    Txt(dc, u.hUiSmall, t.textDim, g.rcVersion, kVersionText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+  }
+
+  BitBlt(wdc, 0, 0, rc.right, rc.bottom, dc, 0, 0, SRCCOPY);
+  SelectObject(dc, oldBmp);
+  DeleteObject(bmp);
+  DeleteDC(dc);
+  EndPaint(hwnd, &ps);
+}
+
+// ---------------------------------------------------------------- interaction
+
+void Redraw() {
+  if (g.hwnd) InvalidateRect(g.hwnd, nullptr, FALSE);
+}
+
+bool HitTest(int x, int y, int& idx, int& sub) {
+  for (int i = 0; i < (int)g.c.size(); i++) {
+    Control& c = g.c[i];
+    if (!In(c.hit, x, y)) continue;
+    idx = i;
+    sub = -1;
+    for (size_t k = 0; k < c.sub.size(); k++)
+      if (In(Grow(c.sub[k], S(4)), x, y)) sub = (int)k;
+    return true;
+  }
+  return false;
+}
+
+void Activate(int idx, int sub) {
+  Control& c = g.c[idx];
+  switch (c.kind) {
+    case Kind::Toggle:
+      c.set(c.get() ? 0 : 1);
+      break;
+    case Kind::Swatch:
+      if (sub >= 0 && sub != c.get()) c.set(sub);
+      break;
+    case Kind::Button:
+    case Kind::Link:
+      c.act();
+      break;
+    case Kind::Hotkey:
+      g.capturing = true;
+      g.status.clear();
+      break;
+    case Kind::Edit:
+      SetFocus(g.edit);
+      break;
+  }
+  Redraw();
+}
+
+// Left/Right (or Up/Down) on the focused control
+void Arrow(int dir) {
+  if (g.focus < 0) return;
+  Control& c = g.c[g.focus];
+  if (c.kind == Kind::Toggle) {
+    c.set(dir > 0 ? 1 : 0);
+  } else if (c.kind == Kind::Swatch) {
+    int nx = c.get() + dir;
+    if (nx >= 0 && nx < (int)c.sub.size()) c.set(nx);
+  }
+  Redraw();
+}
+
+void MoveFocus(int dir) {
+  int n = (int)g.c.size();
+  if (!n) return;
+  g.kbdFocus = true;
+  int f = g.focus < 0 ? (dir > 0 ? 0 : n - 1) : (g.focus + dir + n) % n;
+  g.focus = f;
+  g.capturing = false;
+  if (g.c[f].kind == Kind::Edit) SetFocus(g.edit);
+  else SetFocus(g.hwnd);
+  Redraw();
+}
+
+// Returns true when the key was consumed by shortcut capture.
+bool CaptureKey(UINT vk) {
+  Settings& s = Settings::I();
+  if (vk == VK_ESCAPE) {
+    g.capturing = false;
+    Redraw();
+    return true;
+  }
+  if (vk == VK_CONTROL || vk == VK_SHIFT || vk == VK_MENU || vk == VK_LWIN || vk == VK_RWIN ||
+      vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_LSHIFT || vk == VK_RSHIFT ||
+      vk == VK_LMENU || vk == VK_RMENU)
+    return true;  // wait for the real key
+  UINT mods = 0;
+  if (GetKeyState(VK_CONTROL) & 0x8000) mods |= MOD_CONTROL;
+  if (GetKeyState(VK_MENU) & 0x8000) mods |= MOD_ALT;
+  if (GetKeyState(VK_SHIFT) & 0x8000) mods |= MOD_SHIFT;
+  if ((GetKeyState(VK_LWIN) & 0x8000) || (GetKeyState(VK_RWIN) & 0x8000)) mods |= MOD_WIN;
+  if (!mods) return true;  // require a modifier so the shortcut cannot eat typing
+  g.capturing = false;
+  if (mods == s.hotkeyMods && vk == s.hotkeyVk) {
+    Redraw();
+    return true;
+  }
+  // probe the system first: a shortcut another program owns would leave the
+  // user with no working shortcut, so it is refused rather than saved
+  if (!RegisterHotKey(g.hwnd, 0x7FFF, mods | MOD_NOREPEAT, vk)) {
+    g.status = L"That shortcut is already in use by another program.";
+    Redraw();
+    return true;
+  }
+  UnregisterHotKey(g.hwnd, 0x7FFF);
+  s.hotkeyMods = mods;
+  s.hotkeyVk = vk;
+  g.status.clear();
+  A().CommitSettings();
+  if (!A().hotkeyOk) g.status = L"That shortcut could not be registered.";
+  Redraw();
+  return true;
+}
+
+LRESULT CALLBACK EditProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
+  if (m == WM_KEYDOWN) {
+    if (w == VK_TAB) {
+      PostMessageW(GetParent(h), WM_APP_FOCUSMOVE, (GetKeyState(VK_SHIFT) & 0x8000) ? 1 : 0, 0);
+      return 0;
+    }
+    if (w == VK_ESCAPE) {
+      PostMessageW(GetParent(h), WM_CLOSE, 0, 0);
+      return 0;
+    }
+  }
+  if (m == WM_CHAR && (w == VK_TAB || w == VK_ESCAPE)) return 0;  // no stray beep/char
+  return DefSubclassProc(h, m, w, l);
+}
 
 LRESULT CALLBACK SettingsProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
   switch (msg) {
     case WM_CREATE: {
-      g_ui.hwnd = hwnd;
-      UiCtx& u = A().ui;
-      g_ui.u = &A().ui;
-      g_ui.bgBrush = CreateSolidBrush(u.th.bg);
-      g_ui.bgFrom = u.th.bg;
-      g_ui.surfaceBrush = CreateSolidBrush(u.th.surface);
-      g_ui.surfaceFrom = u.th.surface;
+      g.hwnd = hwnd;
+      g.edit = CreateWindowExW(0, L"EDIT", L"",
+                               WS_CHILD | WS_VISIBLE | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
+                               0, 0, 10, 10, hwnd, (HMENU)(INT_PTR)ID_EXCLUDE, nullptr, nullptr);
+      SendMessageW(g.edit, WM_SETFONT, (WPARAM)U().hUi, TRUE);
+      SetWindowSubclass(g.edit, EditProc, 1, 0);
+      LoadExcluded();
+      ApplyThemedFrame(hwnd, U().th);
+      Build();
 
-      ApplyDwmFrame(hwnd);
-
-      g_sections.clear();
-      g_laid.clear();
-      int y = 16;
-
-      auto beginSection = [&](const wchar_t* title) {
-        g_sections.push_back({title, y, 0});
-        y += 32;  // 8 padding + 20 title + 4 gap
-      };
-      auto endSection = [&] {
-        y += 8;
-        g_sections.back().bottom = y;
-        y += 12;  // gap between cards
-      };
-      const int kPad = kMargin + 16;  // card content x
-      const int kFullW = kW - 2 * kPad;
-
-      // ---- General ----
-      beginSection(L"General");
-      AddCheck(hwnd, ID_STARTWIN, L"Start with Windows", kPad, y, kFullW); y += kRow;
-      AddCheck(hwnd, ID_STARTBG, L"Start minimized (background only)", kPad, y, kFullW); y += kRow;
-      AddCheck(hwnd, ID_TRAY, L"Show system tray icon", kPad, y, kFullW); y += kRow;
-      AddCheck(hwnd, ID_AUTOPASTE, L"Paste immediately on selection (Ctrl+V)", kPad, y,
-               kFullW); y += kRow;
-      AddLabel(hwnd, L"Global shortcut", kPad, y + 6, kLabelW, 20, false);
-      g_ui.hotkeyBtn = AddButton(hwnd, ID_HOTKEY, L"", kCtlX, y, 176, 32, A_LEFT);
-      SetWindowSubclass(g_ui.hotkeyBtn, HotkeyBtnProc, 1, 0);
-      y += 36;
-      g_ui.statusLabel = AddLabel(hwnd, L"", kPad, y, kFullW, 20, false);
-      y += 20;
-      endSection();
-
-      // ---- Appearance ----
-      beginSection(L"Appearance");
-      AddLabel(hwnd, L"Theme", kPad, y + 4, kLabelW, 20, false);
-      HWND cb = AddCombo(hwnd, ID_THEME, kCtlX, y, 160);
-      AddComboItem(cb, L"System");
-      AddComboItem(cb, L"Dark (default)");
-      AddComboItem(cb, L"Light");
-      y += kFieldRow;
-      AddCheck(hwnd, ID_COMPACT, L"Compact item spacing", kPad, y, kFullW); y += kRow;
-      AddCheck(hwnd, ID_HOVERPREVIEW, L"Large preview when hovering images", kPad, y,
-               kFullW); y += kRow;
-      endSection();
-
-      // ---- History & storage ----
-      beginSection(L"History && storage");
-      AddLabel(hwnd, L"Maximum entries", kPad, y + 4, kLabelW, 20, false);
-      cb = AddCombo(hwnd, ID_MAXITEMS, kCtlX, y, 160);
-      AddComboItem(cb, L"25 (default)");
-      AddComboItem(cb, L"50");
-      AddComboItem(cb, L"100");
-      AddComboItem(cb, L"200");
-      AddComboItem(cb, L"500");
-      y += kFieldRow;
-      AddLabel(hwnd, L"Image storage budget", kPad, y + 4, kLabelW, 20, false);
-      cb = AddCombo(hwnd, ID_IMAGEBUDGET, kCtlX, y, 160);
-      AddComboItem(cb, L"100 MB");
-      AddComboItem(cb, L"200 MB (default)");
-      AddComboItem(cb, L"500 MB");
-      AddComboItem(cb, L"1 GB");
-      y += kFieldRow;
-      AddCheck(hwnd, ID_PERSIST, L"Save clipboard history between restarts", kPad, y,
-               kFullW); y += kRow;
-      AddLabel(hwnd, L"Duplicate copies", kPad, y + 4, kLabelW, 20, false);
-      cb = AddCombo(hwnd, ID_DUP, kCtlX, y, kW - kCtlX - kPad);
-      AddComboItem(cb, L"Move existing to top");
-      AddComboItem(cb, L"Keep existing in place");
-      AddComboItem(cb, L"Allow duplicates");
-      y += kFieldRow;
-      AddLabel(hwnd, L"Automatic cleanup", kPad, y + 4, kLabelW, 20, false);
-      cb = AddCombo(hwnd, ID_AUTOCLEAN, kCtlX, y, kW - kCtlX - kPad);
-      AddComboItem(cb, L"Never");
-      AddComboItem(cb, L"After 1 day");
-      AddComboItem(cb, L"After 3 days");
-      AddComboItem(cb, L"After 7 days");
-      AddComboItem(cb, L"After 30 days");
-      y += kFieldRow + 2;
-      AddButton(hwnd, ID_CLEARUNPIN, L"Clear unpinned", kPad, y, 128, 32, A_LEFT);
-      AddButton(hwnd, ID_CLEARALL, L"Clear all", kPad + 136, y, 104, 32, A_LEFT);
-      y += 36;
-      endSection();
-
-      // ---- Privacy ----
-      beginSection(L"Privacy");
-      AddCheck(hwnd, ID_PAUSE, L"Pause clipboard monitoring", kPad, y, kFullW); y += kRow;
-      AddCheck(hwnd, ID_CLEAREXIT, L"Clear history on application exit", kPad, y,
-               kFullW); y += kRow;
-      // two-line label: full height reserved so nothing overlaps the edit below
-      AddLabel(hwnd, L"Excluded apps \x2014 one process name per line. Nothing copied from "
-                     L"these is recorded (e.g. keepass.exe):",
-               kPad, y + 2, kFullW, 40, false);
-      y += 44;
-      HWND ex = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
-                                WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL |
-                                    ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
-                                u.S(kPad), u.S(y), u.S(kFullW), u.S(56),
-                                hwnd, (HMENU)(INT_PTR)ID_EXCLUDE, nullptr, nullptr);
-      SendMessageW(ex, WM_SETFONT, (WPARAM)u.hUi, TRUE);
-      SetCtrlTheme(ex, L"DarkMode_CFD");
-      RegisterLaid(ex, kPad, y, kFullW, 56, A_STRETCH);
-      y += 60;
-      endSection();
-
-      // ---- About ----
-      beginSection(L"About");
-      AddLabel(hwnd, L"ClipVault 1.4.0 \x2014 a lightweight native Windows clipboard manager",
-               kPad, y, kFullW, 20, true);
-      y += 24;
-      AddLabel(hwnd, L"github.com/orchill/clipvault \xB7 MIT License", kPad, y,
-               kFullW, 20, false);
-      y += 24;
-      endSection();
-
-      // ---- action row (bottom anchored) ----
-      g_contentH = y + 52;
-      AddButton(hwnd, ID_SAVE, L"Save", 128, 44, 104, 32, A_BOTTOM_R);
-      AddButton(hwnd, ID_CANCEL, L"Cancel", 16, 44, 104, 32, A_BOTTOM_R);
-
-      RECT wr{0, 0, u.S(kW), u.S(g_contentH)};
-      AdjustWindowRectEx(&wr,
-                         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX,
-                         FALSE, 0);
-      SetWindowPos(hwnd, nullptr, 0, 0, wr.right - wr.left, wr.bottom - wr.top,
-                   SWP_NOMOVE | SWP_NOZORDER);
-
-      LoadValues();
-      Reposition();
+      RECT wr{0, 0, S(kClientW), g.clientH};
+      AdjustWindowRectEx(&wr, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE, 0);
+      int w = wr.right - wr.left, h = wr.bottom - wr.top;
+      RECT work;
+      SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+      int x = work.left + ((work.right - work.left) - w) / 2;
+      int y = work.top + ((work.bottom - work.top) - h) / 3;
+      if (y < work.top) y = work.top;
+      SetWindowPos(hwnd, nullptr, x, y, w, h, SWP_NOZORDER);
       return 0;
     }
-
-    case WM_GETMINMAXINFO: {
-      // never allow shrinking below the laid-out content
-      UiCtx& u = A().ui;
-      auto* mmi = (MINMAXINFO*)lParam;
-      RECT wr{0, 0, u.S(kMinW), u.S(g_contentH)};
-      AdjustWindowRectEx(&wr,
-                         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX,
-                         FALSE, 0);
-      mmi->ptMinTrackSize.x = wr.right - wr.left;
-      mmi->ptMinTrackSize.y = wr.bottom - wr.top;
-      return 0;
-    }
-
-    case WM_SIZE:
-      Reposition();
-      InvalidateRect(hwnd, nullptr, FALSE);
-      return 0;
 
     case WM_ERASEBKGND:
-      return TRUE;  // fully custom-painted: background is drawn in WM_PAINT
+      return TRUE;  // double-buffered paint covers everything
 
-    case WM_PAINT: {
-      // full repaint every time: background + section cards + headers.
-      // (relying on WM_ERASEBKGND alone tiled fragments across resized areas)
-      PAINTSTRUCT ps;
-      HDC dc = BeginPaint(hwnd, &ps);
-      UiCtx& u = *g_ui.u;
-      Theme& t = u.th;
-      RECT rc;
-      GetClientRect(hwnd, &rc);
-      HBRUSH bg = CreateSolidBrush(t.bg);
-      FillRect(dc, &rc, bg);
-      DeleteObject(bg);
-      SetBkMode(dc, TRANSPARENT);
-      for (auto& sec : g_sections) {
-        auto path = std::make_unique<Gdiplus::GraphicsPath>();
-        int x = u.S(kMargin);
-        int w = rc.right - 2 * u.S(kMargin);
-        int y0 = u.S(sec.top), h = u.S(sec.bottom - sec.top);
-        int r = u.radCard;  // cards use the 12 radius
-        int d = r * 2;
-        if (d > w) d = w;
-        if (d > h) d = h;
-        path->AddArc(x, y0, d, d, 180, 90);
-        path->AddArc(x + w - d, y0, d, d, 270, 90);
-        path->AddArc(x + w - d, y0 + h - d, d, d, 0, 90);
-        path->AddArc(x, y0 + h - d, d, d, 90, 90);
-        path->CloseFigure();
-        Gdiplus::Graphics g(dc);
-        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        Gdiplus::Pen pen(Gdiplus::Color(GetRValue(t.sep), GetGValue(t.sep), GetBValue(t.sep)));
-        g.DrawPath(&pen, path.get());
-        HFONT old = (HFONT)SelectObject(dc, u.hUiBold);  // section titles: semibold text
-        SetTextColor(dc, t.text);
-        RECT rcH = {x + u.S(16), y0 + u.S(8), x + w, y0 + u.S(28)};
-        DrawTextW(dc, sec.title, -1, &rcH, DT_LEFT | DT_SINGLELINE);
-        SelectObject(dc, old);
+    case WM_PAINT:
+      Paint(hwnd);
+      return 0;
+
+    case WM_MOUSEMOVE: {
+      int idx = -1, sub = -1;
+      HitTest(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam), idx, sub);
+      if (idx != g.hover || sub != g.hoverSub) {
+        g.hover = idx;
+        g.hoverSub = sub;
+        Redraw();
       }
-      EndPaint(hwnd, &ps);
+      TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, hwnd, 0};
+      TrackMouseEvent(&tme);
       return 0;
     }
 
-    case WM_DRAWITEM:
-      PaintButton(hwnd, (DRAWITEMSTRUCT*)lParam);
-      return TRUE;
+    case WM_MOUSELEAVE:
+      g.hover = -1;
+      Redraw();
+      return 0;
 
-    case WM_COMMAND: {
-      int id = LOWORD(wParam);
-      switch (id) {
-        case ID_SAVE:
-          SaveValues();
-          return 0;
-        case ID_CANCEL:
-          DestroyWindow(hwnd);
-          return 0;
-        case ID_HOTKEY:
-          SetFocus(g_ui.hotkeyBtn);
-          return 0;
-        case ID_CLEARUNPIN:
-          A().history.ClearUnpinned();
-          A().SchedulePersist();
-          PopupRefresh();
-          return 0;
-        case ID_CLEARALL:
-          // destructive and includes pinned items: confirm deliberately
-          if (MessageBoxW(hwnd,
-                          L"Delete the entire clipboard history, including pinned items?",
-                          L"ClipVault", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES) {
-            A().history.ClearAll();
-            A().SchedulePersist();
-            PopupRefresh();
-          }
-          return 0;
+    case WM_LBUTTONDOWN: {
+      int idx = -1, sub = -1;
+      if (g.capturing) {  // a click anywhere else cancels shortcut capture
+        g.capturing = false;
+        Redraw();
+      }
+      SetFocus(hwnd);
+      g.kbdFocus = false;  // pointer interaction: no focus ring
+      if (HitTest(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam), idx, sub)) {
+        g.focus = idx;
+        Activate(idx, sub);
+      } else {
+        g.focus = -1;
+        Redraw();
+      }
+      return 0;
+    }
+
+    case WM_SETCURSOR:
+      if (LOWORD(lParam) == HTCLIENT && g.hover >= 0 && g.c[g.hover].kind != Kind::Edit) {
+        SetCursor(LoadCursorW(nullptr, IDC_HAND));
+        return TRUE;
       }
       break;
-    }
 
-    case WM_CTLCOLORSTATIC: {
-      HDC dc = (HDC)wParam;
-      SetBkColor(dc, A().ui.th.bg);
-      SetTextColor(dc, A().ui.th.text);
-      return (LRESULT)ThemedBrush(g_ui.bgBrush, g_ui.bgFrom, A().ui.th.bg);
-    }
-    case WM_CTLCOLORBTN: {
-      // corners of owner-drawn buttons erase with the parent background
-      return (LRESULT)ThemedBrush(g_ui.bgBrush, g_ui.bgFrom, A().ui.th.bg);
-    }
+    case WM_GETDLGCODE:
+      return DLGC_WANTALLKEYS;
+
+    case WM_SYSCHAR:
+      if (g.capturing) return 0;  // Alt+key while capturing: no menu beep
+      break;
+
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN:
+      if (g.capturing) {
+        CaptureKey((UINT)wParam);
+        return 0;
+      }
+      if (msg == WM_SYSKEYDOWN) break;
+      if (wParam != VK_ESCAPE) g.kbdFocus = true;
+      switch (wParam) {
+        case VK_TAB: MoveFocus((GetKeyState(VK_SHIFT) & 0x8000) ? -1 : 1); return 0;
+        case VK_ESCAPE: SendMessageW(hwnd, WM_CLOSE, 0, 0); return 0;
+        case VK_SPACE:
+        case VK_RETURN:
+          if (g.focus >= 0) {
+            Control& c = g.c[g.focus];
+            if (c.kind == Kind::Swatch) Arrow(1);
+            else Activate(g.focus, -1);
+          }
+          return 0;
+        case VK_LEFT:
+        case VK_UP: Arrow(-1); return 0;
+        case VK_RIGHT:
+        case VK_DOWN: Arrow(1); return 0;
+      }
+      break;
+
+    case WM_APP_FOCUSMOVE:
+      MoveFocus(wParam ? -1 : 1);
+      return 0;
+
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+      if (msg == WM_KILLFOCUS) g.capturing = false;
+      Redraw();
+      return 0;
+
+    case WM_COMMAND:
+      if (LOWORD(wParam) == ID_EXCLUDE) {
+        if (HIWORD(wParam) == EN_SETFOCUS) {
+          for (int i = 0; i < (int)g.c.size(); i++)
+            if (g.c[i].kind == Kind::Edit) g.focus = i;
+          Redraw();
+        } else if (HIWORD(wParam) == EN_KILLFOCUS) {
+          CommitExcluded();
+          Redraw();
+        }
+      }
+      return 0;
+
     case WM_CTLCOLOREDIT: {
       HDC dc = (HDC)wParam;
-      SetBkColor(dc, A().ui.th.surface);
-      SetTextColor(dc, A().ui.th.text);
-      return (LRESULT)ThemedBrush(g_ui.surfaceBrush, g_ui.surfaceFrom, A().ui.th.surface);
-    }
-    case WM_CTLCOLORLISTBOX: {
-      HDC dc = (HDC)wParam;
-      SetBkColor(dc, A().ui.th.surface);
-      SetTextColor(dc, A().ui.th.text);
-      return (LRESULT)ThemedBrush(g_ui.surfaceBrush, g_ui.surfaceFrom, A().ui.th.surface);
+      SetBkColor(dc, U().th.surface);
+      SetTextColor(dc, U().th.text);
+      if (!g.surfaceBrush || g.surfaceFrom != U().th.surface) {  // theme switch: rebuild
+        if (g.surfaceBrush) DeleteObject(g.surfaceBrush);
+        g.surfaceBrush = CreateSolidBrush(U().th.surface);
+        g.surfaceFrom = U().th.surface;
+      }
+      return (LRESULT)g.surfaceBrush;
     }
 
     case WM_SETTINGCHANGE:
-      // theme/DPI may have been re-applied by the main window's handler: pick
-      // up the new fonts and metrics, repaint with live colors, re-tint frame
-      if (g_ui.u) {
-        Reposition();
-        RefreshFonts();
-        ApplyDwmFrame(hwnd);
-      }
+      ApplyThemedFrame(hwnd, U().th);  // OS light/dark flipped: re-tint the frame and repaint
+      Redraw();
       return 0;
 
     case WM_DPICHANGED: {
       RECT* r = (RECT*)lParam;
       SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
                    SWP_NOZORDER | SWP_NOACTIVATE);
-      if (g_ui.u) {
-        Reposition();
-        RefreshFonts();
-      }
+      Build();
+      Redraw();
       return 0;
     }
 
     case WM_CLOSE:
+      CommitExcluded();
       DestroyWindow(hwnd);
       return 0;
 
     case WM_DESTROY:
-      g_ui.hwnd = nullptr;
-      if (g_ui.bgBrush) { DeleteObject(g_ui.bgBrush); g_ui.bgBrush = nullptr; }
-      if (g_ui.surfaceBrush) { DeleteObject(g_ui.surfaceBrush); g_ui.surfaceBrush = nullptr; }
+      g.hwnd = nullptr;
+      g.edit = nullptr;
+      g.c.clear();
+      if (g.surfaceBrush) {
+        DeleteObject(g.surfaceBrush);
+        g.surfaceBrush = nullptr;
+      }
       return 0;
-
-    case WM_SETCURSOR:
-      SetCursor(LoadCursorW(nullptr, IDC_ARROW));
-      return TRUE;
   }
   return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
 }  // namespace
 
-bool IsSettingsWindowOpen() { return g_ui.hwnd != nullptr; }
+bool IsSettingsWindowOpen() { return g.hwnd != nullptr; }
+
+void SettingsWindowRefresh() {
+  if (!g.hwnd) return;
+  SendMessageW(g.edit, WM_SETFONT, (WPARAM)U().hUi, TRUE);  // fonts were rebuilt
+  ApplyThemedFrame(g.hwnd, U().th);
+  Redraw();
+}
 
 void OpenSettingsWindow() {
-  if (g_ui.hwnd) {
-    SetForegroundWindow(g_ui.hwnd);
+  if (g.hwnd) {
+    SetForegroundWindow(g.hwnd);
     return;
   }
   static bool registered = false;
@@ -802,15 +794,14 @@ void OpenSettingsWindow() {
     RegisterClassExW(&wc);
     registered = true;
   }
-  UiCtx& u = A().ui;
-  HWND hOwner = A().hwndMain;
-  g_ui.hwnd = CreateWindowExW(
-      0, kClass, L"ClipVault Settings",
-      WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX, CW_USEDEFAULT,
-      CW_USEDEFAULT, u.S(kW), u.S(700), hOwner, nullptr, GetModuleHandleW(nullptr), nullptr);
-  if (g_ui.hwnd) {
-    ShowWindow(g_ui.hwnd, SW_SHOW);
-    SetForegroundWindow(g_ui.hwnd);
+  HWND hw = CreateWindowExW(0, kClass, L"ClipVault Settings",
+                            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, CW_USEDEFAULT,
+                            CW_USEDEFAULT, S(kClientW), S(560), A().hwndMain, nullptr,
+                            GetModuleHandleW(nullptr), nullptr);
+  if (hw) {
+    ShowWindow(hw, SW_SHOW);
+    SetForegroundWindow(hw);
+    SetFocus(hw);
   }
 }
 
