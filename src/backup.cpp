@@ -43,6 +43,36 @@ bool WriteEntry(File& f, const std::string& name, const void* data, u64 size) {
   return f.Write(&nl, 4) && f.Write(name.data(), name.size()) && f.Write(&size, 8) && f.Write(data, (size_t)size);
 }
 
+// Width and height of a PNG or JPEG read from its header, without decoding any pixels.
+bool ImageSize(const std::vector<u8>& d, bool png, u64& w, u64& h) {
+  auto be32 = [&](size_t i) { return ((u64)d[i] << 24) | ((u64)d[i + 1] << 16) | ((u64)d[i + 2] << 8) | d[i + 3]; };
+  if (png) {
+    static const u8 sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    if (d.size() < 24 || memcmp(d.data(), sig, 8) != 0 || memcmp(d.data() + 12, "IHDR", 4) != 0) return false;
+    w = be32(16);
+    h = be32(20);
+    return true;
+  }
+  if (d.size() < 4 || d[0] != 0xFF || d[1] != 0xD8 || d[2] != 0xFF) return false;
+  size_t i = 2;
+  while (i + 4 <= d.size()) {
+    if (d[i] != 0xFF) return false;
+    u8 m = d[i + 1];
+    if (m == 0xFF) { i++; continue; }  // fill byte
+    size_t len = ((size_t)d[i + 2] << 8) | d[i + 3];
+    bool sof = m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC;
+    if (sof) {
+      if (i + 9 > d.size()) return false;
+      h = ((u64)d[i + 5] << 8) | d[i + 6];
+      w = ((u64)d[i + 7] << 8) | d[i + 8];
+      return true;
+    }
+    if (len < 2) return false;
+    i += 2 + len;
+  }
+  return false;
+}
+
 bool HexChar(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }
 
 }  // namespace
@@ -132,8 +162,11 @@ bool ImportHistory(History& hist, const wstring& path, int& added, wstring& erro
       // a picture blob must start like a PNG or JPEG, whatever its name says
       bool isPng = name.size() > 4 && name.compare(name.size() - 4, 4, ".png") == 0;
       bool isJpg = name.size() > 4 && name.compare(name.size() - 4, 4, ".jpg") == 0;
-      if (isPng && (data.size() < 4 || memcmp(data.data(), "PNG", 4) != 0)) continue;
-      if (isJpg && (data.size() < 3 || data[0] != 0xFF || data[1] != 0xD8 || data[2] != 0xFF)) continue;
+      if (isPng || isJpg) {
+        // must be a real picture header, and no larger than a screen capture is allowed to be
+        u64 iw = 0, ih = 0;
+        if (!ImageSize(data, isPng, iw, ih) || iw == 0 || ih == 0 || iw * ih > 64000000ull) continue;
+      }
       wstring dest = BlobDir() + L"\\" + Utf8ToUtf16(name);
       if (FileExistsW(dest) || WriteAllBytesAtomic(dest, data.data(), data.size())) blobs.push_back(name);
     }
@@ -156,7 +189,10 @@ bool ImportHistory(History& hist, const wstring& path, int& added, wstring& erro
   auto fits = [](const Item& it, const std::string& name, bool image) {
     if (name.size() < 18 || name.compare(0, 16, HashToHex(it.hash)) != 0) return false;
     std::string ext = name.substr(17);
-    return image ? (ext == "png" || ext == "jpg") : (ext == "txt" || ext == "rtf" || ext == "html");
+    if (image) return it.type == ItemType::Image && (ext == "png" || ext == "jpg");
+    // text blobs: the extension has to fit the item's type
+    if (ext == "txt") return it.type == ItemType::Text || it.type == ItemType::Rtf || it.type == ItemType::Html;
+    return (ext == "rtf" && it.type == ItemType::Rtf) || (ext == "html" && it.type == ItemType::Html);
   };
   for (auto& it : incoming) {
     if (it.type < ItemType::Text || it.type > ItemType::Files) continue;

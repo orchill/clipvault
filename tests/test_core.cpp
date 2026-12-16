@@ -880,6 +880,50 @@ static void testBackup() {
     DeleteFileQuiet(odd);
     DeleteFileQuiet(DataDir() + L"\\00000000000000bb.rtf");
   }
+  // picture blobs: a real header with sane dimensions is accepted; a huge one or a bad signature is not
+  {
+    auto png = [](u32 w, u32 h) {
+      static const unsigned char head[16] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+      std::string b((const char*)head, sizeof(head));
+      for (u32 v : {w, h}) {
+        char be[4] = {(char)(v >> 24), (char)(v >> 16), (char)(v >> 8), (char)v};
+        b.append(be, 4);
+      }
+      static const unsigned char tail[5] = {8, 6, 0, 0, 0};
+      b.append((const char*)tail, sizeof(tail));
+      return b;
+    };
+    auto run = [&](const std::string& body, const char* hashHex, const char* itemJson) {
+      std::string js = std::string(R"({"version":1,"items":[)") + itemJson + "]}";
+      std::string f2 = "CVBACKU1";
+      auto entry = [&](const std::string& name, const std::string& data) {
+        u32 nl = (u32)name.size();
+        u64 sz = data.size();
+        f2.append((const char*)&nl, 4);
+        f2 += name;
+        f2.append((const char*)&sz, 8);
+        f2 += data;
+      };
+      entry("items.json", js);
+      entry(std::string(hashHex) + ".png", body);
+      std::wstring pth = DataDir() + L"\pic.cvbackup";
+      WriteAllBytesAtomic(pth, f2.data(), f2.size());
+      History hp;
+      int n = 0;
+      std::wstring e;
+      bool ok = ImportHistory(hp, pth, n, e);
+      DeleteFileQuiet(pth);
+      DeleteFileQuiet(DataDir() + L"\\" + Utf8ToUtf16(std::string(hashHex) + ".png"));
+      return ok ? n : -1;
+    };
+    const char* item = R"({"id":1,"hash":"00000000000000c1","type":3,"imgFile":"00000000000000c1.png","w":10,"h":10})";
+    CHECK(run(png(10, 10), "00000000000000c1", item) == 1);          // ordinary picture
+    CHECK(run(png(10000, 10000), "00000000000000c1", item) == 0);    // 100 megapixels: refused
+    CHECK(run(std::string("not a png at all, just text"), "00000000000000c1", item) == 0);
+    std::string badSig = png(10, 10);
+    badSig[4] = 'X';                                                   // wrong tail of the signature
+    CHECK(run(badSig, "00000000000000c1", item) == 0);
+  }
   DeleteFileQuiet(file);
 }
 

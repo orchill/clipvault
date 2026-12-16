@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.7.2
+- Importing a history backup also checks the full PNG signature, refuses pictures larger than a screen capture can be, and only accepts file types that fit the item.
+
 ## 1.7.1
 - Importing a history backup is stricter: files must belong to the item that names them, pictures must be real PNG or JPEG files, and sizes come from the files themselves.
 
