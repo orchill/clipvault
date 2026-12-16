@@ -366,7 +366,7 @@ void App::OnClipboardUpdate() {
   if (c.text.size() > Item::kTextRamCap && !it.text.empty() && IS_HIGH_SURROGATE(it.text.back()))
     it.text.pop_back();
   it.textLower = ToLowerW(it.text);
-  if (s.forgetSecrets && c.type == ItemType::Text && LooksSensitive(c.text))
+  if (s.forgetSecrets && c.type != ItemType::Image && c.type != ItemType::Files && LooksSensitive(c.text))
     it.forgetAt = ts + 60 * 1000;  // removed a minute from now unless pinned
 
   // large payloads go to content-addressed blob files; metadata stays small
@@ -400,7 +400,7 @@ void App::OnClipboardUpdate() {
   if (status < 0) return;
   SchedulePersist();  // only images count against the image budget (checked in OnImageReady)
   PopupRefresh();
-  if (status == 1) ForgetExpired();  // arms the timer when the new item carries a forget time
+  ForgetExpired();  // arms the timer when the new or re-copied item carries a forget time
 }
 
 // Removes unpinned items whose forget time has passed, then sleeps until the next one.

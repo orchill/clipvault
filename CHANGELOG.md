@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.6.6
+- "Forget card numbers and keys" now also covers text copied from web pages and documents, and restarts the minute if you copy the same thing again.
+
 ## 1.6.5
 - New: "Check for updates" in the tray menu and Settings. It only runs when you click it. If there is a newer version it asks, downloads the installer, checks it against the published checksum, and restarts ClipVault with your history intact.
 - Copies from password managers are no longer saved.

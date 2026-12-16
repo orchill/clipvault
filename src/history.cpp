@@ -45,6 +45,7 @@ int History::Add(Item&& it) {
   Item* ex = FindHash(it.hash);
   if (ex && s.dupMode != (int)DupMode::Allow) {
     // `it` is dropped here; its thumbnail (if any) is freed by ThumbPtr
+    if (it.forgetAt && !ex->pinned) ex->forgetAt = it.forgetAt;  // re-copied secret: restart its minute
     if (s.dupMode == (int)DupMode::KeepPos) {
       // keep the existing timestamp so the entry keeps its position on reload
     } else {
