@@ -75,7 +75,6 @@ class History {
   std::vector<Item> items_;  // pinned first (ts desc), then unpinned (ts desc)
   size_t pinnedCount_ = 0;
 
-  void PruneToLimit();
   // Deletes every file in `names` that no remaining item references.
   // Callers must already have removed the owning items from items_.
   void GcUnreferenced(const std::vector<string>& names);

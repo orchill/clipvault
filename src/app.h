@@ -57,6 +57,7 @@ struct App {
 
   void TogglePopup();
   void ShowPopup();
+  void PlacePopup(HWND ref);
   void HidePopup(bool restoreFocus);
 
   void OnClipboardUpdate();

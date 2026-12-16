@@ -124,7 +124,8 @@ foreach ($Asset in $Assets) {
 
 $SumsPath = Join-Path $DistDir 'SHA256SUMS.txt'
 $Utf8NoBomOut = New-Object System.Text.UTF8Encoding $false
-[System.IO.File]::WriteAllLines($SumsPath, $SumLines, $Utf8NoBomOut)
+# LF endings so `sha256sum -c` works on Linux/macOS as well as Windows
+[System.IO.File]::WriteAllText($SumsPath, (($SumLines -join "`n") + "`n"), $Utf8NoBomOut)
 
 $SumsItem = Get-Item -LiteralPath $SumsPath
 $Summary += [PSCustomObject]@{

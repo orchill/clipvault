@@ -180,6 +180,27 @@ void App::TogglePopup() {
     ShowPopup();
 }
 
+// Centers the popup (at its current size) on the monitor `ref` is on, upper third.
+// Also called after a DPI change, when the size has just been recomputed.
+void App::PlacePopup(HWND ref) {
+  int w = ui.width, h = ui.height;
+  HMONITOR mon = MonitorFromWindow(ref, MONITOR_DEFAULTTONEAREST);
+  MONITORINFO mi{};
+  mi.cbSize = sizeof(mi);
+  RECT rc = {0, 0, w, h};
+  if (GetMonitorInfoW(mon, &mi)) {
+    int x = mi.rcWork.left + ((mi.rcWork.right - mi.rcWork.left) - w) / 2;
+    int y = mi.rcWork.top + ((mi.rcWork.bottom - mi.rcWork.top) - h) / 3;
+    // keep inside work area
+    if (x + w > mi.rcWork.right) x = mi.rcWork.right - w;
+    if (y + h > mi.rcWork.bottom) y = mi.rcWork.bottom - h;
+    if (x < mi.rcWork.left) x = mi.rcWork.left;
+    if (y < mi.rcWork.top) y = mi.rcWork.top;
+    rc = {x, y, x + w, y + h};
+  }
+  SetWindowPos(hwndMain, HWND_TOPMOST, rc.left, rc.top, w, h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+}
+
 void App::ShowPopup() {
   // remember where the user was so Enter can paste back into it
   prevWindow = GetForegroundWindow();
@@ -188,27 +209,7 @@ void App::ShowPopup() {
   PopupReset();
   QueueMissingThumbs();
 
-  // center on the monitor the user is working on
-  HMONITOR mon = MonitorFromWindow(prevWindow ? prevWindow : hwndMain, MONITOR_DEFAULTTONEAREST);
-  MONITORINFO mi{};
-  mi.cbSize = sizeof(mi);
-  RECT rc = {0, 0, ui.width, ui.height};
-  if (GetMonitorInfoW(mon, &mi)) {
-    int w = ui.width, h = ui.height;
-    int x = mi.rcWork.left + ((mi.rcWork.right - mi.rcWork.left) - w) / 2;
-    int y = mi.rcWork.top + ((mi.rcWork.bottom - mi.rcWork.top) - h) / 3;
-    // keep inside work area
-    if (x < mi.rcWork.left) x = mi.rcWork.left;
-    if (y < mi.rcWork.top) y = mi.rcWork.top;
-    if (x + w > mi.rcWork.right) x = mi.rcWork.right - w;
-    if (y + h > mi.rcWork.bottom) y = mi.rcWork.bottom - h;
-    rc = {x, y, x + w, y + h};
-    SetWindowPos(hwndMain, HWND_TOPMOST, rc.left, rc.top, w, h,
-                 SWP_SHOWWINDOW | SWP_NOACTIVATE);
-  } else {
-    SetWindowPos(hwndMain, HWND_TOPMOST, rc.left, rc.top, ui.width, ui.height,
-                 SWP_SHOWWINDOW | SWP_NOACTIVATE);
-  }
+  PlacePopup(prevWindow ? prevWindow : hwndMain);
 
   // robust focus acquisition (hotkey does not grant foreground rights)
   DWORD prevThread = prevWindow ? GetWindowThreadProcessId(prevWindow, nullptr) : 0;
@@ -511,7 +512,7 @@ void App::ApplySettingsChanged() {
 
 // ---------------------------------------------------------------- wndproc plumbing
 
-static void DoPersistTick(HWND hwnd) { A().PersistNow(); }
+static void DoPersistTick() { A().PersistNow(); }
 
 static void DoPasteTick() {
   // Ctrl+V into the restored focus target — but only if the user has not
@@ -613,7 +614,7 @@ LRESULT AppWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       return 0;
 
     case WM_TIMER:
-      if (wParam == TIMER_PERSIST) DoPersistTick(hwnd);
+      if (wParam == TIMER_PERSIST) DoPersistTick();
       else if (wParam == TIMER_PASTE) {
         KillTimer(hwnd, TIMER_PASTE);
         DoPasteTick();

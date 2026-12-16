@@ -488,7 +488,6 @@ static void testMisc() {
   CHECK(RelativeTime(NowMs()) == L"now");
   wstring old = RelativeTime(NowMs() - 9ULL * 24 * 3600 * 1000);
   CHECK(old.find(L'/') != wstring::npos && old.size() <= 5);  // "M/DD" local date
-  CHECK(ImagingSkippedCaptures() >= 0);
 }
 
 static void checkThemeContrast(const char* name, const Theme& t) {

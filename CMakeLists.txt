@@ -45,14 +45,14 @@ target_link_libraries(ClipVault PRIVATE
 )
 
 if (MSVC)
-  target_compile_options(ClipVault PRIVATE /utf-8 /O2 /EHsc /W4)
+  target_compile_options(ClipVault PRIVATE /utf-8 /O2 /GL /Gy /Gw /EHsc /W4)
   # embed the PerMonitorV2 + common-controls-6 manifest (MinGW does this below)
-  target_link_options(ClipVault PRIVATE /MANIFEST:EMBED "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/resources/app.manifest")
+  target_link_options(ClipVault PRIVATE /LTCG /OPT:REF /OPT:ICF /MANIFEST:EMBED "/MANIFESTINPUT:${CMAKE_CURRENT_SOURCE_DIR}/resources/app.manifest")
   set_property(TARGET ClipVault PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 else()
-  target_compile_options(ClipVault PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
+  target_compile_options(ClipVault PRIVATE -O2 -ffunction-sections -fdata-sections -Wall -Wextra -Wno-unused-parameter)
   # fully static: no libstdc++/libgcc/libwinpthread DLLs needed at runtime
-  target_link_options(ClipVault PRIVATE -static -static-libgcc -static-libstdc++ -municode -s)
+  target_link_options(ClipVault PRIVATE -static -static-libgcc -static-libstdc++ -municode -s -Wl,--gc-sections)
   # MinGW's toolchain auto-links a bare default manifest; shadow it with ours
   # (PerMonitorV2 + comctl6) by placing our compiled manifest first on the
   # startfile search path.

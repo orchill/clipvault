@@ -45,55 +45,55 @@ class ClipboardWriter {
   std::vector<HGLOBAL> leftover_;
 };
 
-void AppendDibFromBitmap(Gdiplus::Bitmap* bmp, bool withAlpha, std::vector<u8>& out) {
+// Builds both clipboard bitmap flavours (CF_DIBV5 with alpha, CF_DIB without) from
+// one decode of the image: locks the pixels once and flips rows into each buffer.
+void BuildDibs(Gdiplus::Bitmap* bmp, std::vector<u8>& v5Out, std::vector<u8>& plainOut) {
   int w = bmp->GetWidth(), h = bmp->GetHeight();
   Gdiplus::BitmapData bd;
   Gdiplus::Rect rc(0, 0, w, h);
   if (bmp->LockBits(&rc, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &bd) != Gdiplus::Ok)
     return;
   const u8* src = (const u8*)bd.Scan0;
+  const size_t rowBytes = (size_t)w * 4;
 
-  if (withAlpha) {
-    BITMAPV5HEADER v5{};
-    v5.bV5Size = sizeof(BITMAPV5HEADER);
-    v5.bV5Width = w;
-    v5.bV5Height = h;  // positive -> bottom-up rows
-    v5.bV5Planes = 1;
-    v5.bV5BitCount = 32;
-    v5.bV5Compression = BI_BITFIELDS;
-    v5.bV5SizeImage = (DWORD)w * 4 * h;
-    v5.bV5RedMask = 0x00FF0000;
-    v5.bV5GreenMask = 0x0000FF00;
-    v5.bV5BlueMask = 0x000000FF;
-    v5.bV5AlphaMask = 0xFF000000;
-    size_t head = sizeof(v5);
-    out.resize(head + (size_t)w * 4 * h);
-    memcpy(out.data(), &v5, head);
-    for (int row = 0; row < h; row++) {  // flip to bottom-up
-      memcpy(out.data() + head + (size_t)(h - 1 - row) * w * 4, src + (size_t)row * bd.Stride,
-             (size_t)w * 4);
-    }
-  } else {
-    BITMAPINFOHEADER bi{};
-    bi.biSize = sizeof(BITMAPINFOHEADER);
-    bi.biWidth = w;
-    bi.biHeight = h;
-    bi.biPlanes = 1;
-    bi.biBitCount = 32;
-    bi.biCompression = BI_BITFIELDS;
-    bi.biSizeImage = (DWORD)w * 4 * h;
-    size_t head = sizeof(bi) + 3 * sizeof(DWORD);  // 40-byte header + 3 masks
-    out.resize(head + (size_t)w * 4 * h);
-    memcpy(out.data(), &bi, sizeof(bi));
-    DWORD* masks = (DWORD*)(out.data() + sizeof(bi));
-    masks[0] = 0x00FF0000;
-    masks[1] = 0x0000FF00;
-    masks[2] = 0x000000FF;
-    for (int row = 0; row < h; row++) {
-      memcpy(out.data() + head + (size_t)(h - 1 - row) * w * 4, src + (size_t)row * bd.Stride,
-             (size_t)w * 4);
-    }
-  }
+  auto fill = [&](std::vector<u8>& out, const void* head, size_t headSize) {
+    out.resize(headSize + rowBytes * h);
+    memcpy(out.data(), head, headSize);
+    for (int row = 0; row < h; row++)  // flip to bottom-up
+      memcpy(out.data() + headSize + (size_t)(h - 1 - row) * rowBytes, src + (size_t)row * bd.Stride,
+             rowBytes);
+  };
+
+  BITMAPV5HEADER v5{};
+  v5.bV5Size = sizeof(v5);
+  v5.bV5Width = w;
+  v5.bV5Height = h;  // positive -> bottom-up rows
+  v5.bV5Planes = 1;
+  v5.bV5BitCount = 32;
+  v5.bV5Compression = BI_BITFIELDS;
+  v5.bV5SizeImage = (DWORD)(rowBytes * h);
+  v5.bV5RedMask = 0x00FF0000;
+  v5.bV5GreenMask = 0x0000FF00;
+  v5.bV5BlueMask = 0x000000FF;
+  v5.bV5AlphaMask = 0xFF000000;
+  fill(v5Out, &v5, sizeof(v5));
+
+  struct {  // 40-byte header followed by the three channel masks
+    BITMAPINFOHEADER bi;
+    DWORD masks[3];
+  } plain{};
+  plain.bi.biSize = sizeof(BITMAPINFOHEADER);
+  plain.bi.biWidth = w;
+  plain.bi.biHeight = h;
+  plain.bi.biPlanes = 1;
+  plain.bi.biBitCount = 32;
+  plain.bi.biCompression = BI_BITFIELDS;
+  plain.bi.biSizeImage = (DWORD)(rowBytes * h);
+  plain.masks[0] = 0x00FF0000;
+  plain.masks[1] = 0x0000FF00;
+  plain.masks[2] = 0x000000FF;
+  fill(plainOut, &plain, sizeof(plain));
+
   bmp->UnlockBits(&bd);
 }
 
@@ -114,8 +114,7 @@ bool BuildImagePayloads(const Item& it, ImagePayloads& out) {
   if (bmp.GetLastStatus() != Gdiplus::Ok) return false;  // corrupt / undecodable
   UINT w = bmp.GetWidth(), h = bmp.GetHeight();
   if (!w || !h) return false;
-  AppendDibFromBitmap(&bmp, true, out.dibV5);
-  AppendDibFromBitmap(&bmp, false, out.dib);
+  BuildDibs(&bmp, out.dibV5, out.dib);
   return !out.dibV5.empty() || !out.dib.empty();
 }
 

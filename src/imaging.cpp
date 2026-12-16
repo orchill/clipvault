@@ -81,7 +81,7 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
   Item& it = job->item;
   std::vector<u8> bgra;
   int w = 0, h = 0;
-  wstring base = BlobDir() + L"\\" + Utf8ToUtf16(HashToHex(it.hash));
+  wstring base;
 
   if (job->thumbOnly) {
     // restart path: rebuild only the thumbnail from the stored blob
@@ -97,15 +97,25 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
   }
 
   if (!job->pngBytes.empty()) {
-    // "PNG" clipboard format: bytes are already encoded — write them directly.
-    // The name depends on the pixel hash, which needs a decode first, so the
-    // bytes land under a temporary name and are renamed afterwards.
-    wstring pending = BlobDir() + L"\\pending-" + std::to_wstring(GetCurrentThreadId()) + L".png";
-    if (!WriteAllBytesAtomic(pending, job->pngBytes.data(), job->pngBytes.size())) return;
+    // "PNG" clipboard format: the bytes are already encoded. Decode them from
+    // memory to get the pixel hash and thumbnail, then write them once under
+    // their final name (no temporary file, no rename).
     it.hash = Fnv64(job->pngBytes.data(), job->pngBytes.size());  // fallback: undecodable
     bool tooBig = false;
-    {
-      Gdiplus::Bitmap decoded(pending.c_str());  // holds the file open: scoped
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, job->pngBytes.size());
+    IStream* stream = nullptr;
+    if (mem) {
+      if (void* p = GlobalLock(mem)) {
+        memcpy(p, job->pngBytes.data(), job->pngBytes.size());
+        GlobalUnlock(mem);
+      }
+      if (FAILED(CreateStreamOnHGlobal(mem, TRUE, &stream))) {  // TRUE: stream frees mem
+        GlobalFree(mem);
+        stream = nullptr;
+      }
+    }
+    if (stream) {
+      Gdiplus::Bitmap decoded(stream);
       if (decoded.GetLastStatus() == Gdiplus::Ok) {
         w = (int)decoded.GetWidth();
         h = (int)decoded.GetHeight();
@@ -123,20 +133,15 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
         }
         if (!tooBig) it.thumb.reset(MakeThumbFromBitmap(&decoded, 96));
       }
-    }
-    if (tooBig) {
-      DeleteFileQuiet(pending);
-      return;
-    }
-    if (FindStoredImage(it)) {
-      DeleteFileQuiet(pending);  // same pixels already on disk: share that file
-    } else {
-      base = BlobDir() + L"\\" + Utf8ToUtf16(HashToHex(it.hash)) + L".png";
-      if (!MoveFileExW(pending.c_str(), base.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        DeleteFileQuiet(pending);
+    }  // `decoded` is destroyed before the stream is released
+    if (stream) stream->Release();
+    if (tooBig) return;
+    if (!FindStoredImage(it)) {  // same pixels already on disk: share that file
+      string name = HashToHex(it.hash) + ".png";
+      if (!WriteAllBytesAtomic(BlobDir() + L"\\" + Utf8ToUtf16(name), job->pngBytes.data(),
+                               job->pngBytes.size()))
         return;
-      }
-      it.imgFile = HashToHex(it.hash) + ".png";
+      it.imgFile = name;
       it.imgJpeg = false;
       it.size = job->pngBytes.size();
     }
@@ -228,11 +233,6 @@ void ImagingStop() {
   if (g_worker.joinable()) g_worker.join();
 }
 
-// Counts capture jobs dropped by the bounded queue (diagnostic only).
-std::atomic<int> g_skippedCaptures{0};
-
-int ImagingSkippedCaptures() { return g_skippedCaptures.load(std::memory_order_relaxed); }
-
 void ImagingPost(std::shared_ptr<ImageJob> job) {
   {
     std::lock_guard<std::mutex> lk(g_mx);
@@ -240,8 +240,7 @@ void ImagingPost(std::shared_ptr<ImageJob> job) {
       // Bounded queue. Prefer dropping a regenerable thumbnail job (it is
       // re-queued the next time the popup opens); only when the queue holds
       // nothing regenerable, drop the oldest capture. A dropped capture is
-      // counted and reported via OutputDebugString so overload is
-      // diagnosable — the most recent capture always survives and the queue
+      // reported via OutputDebugString — the most recent capture always survives and the queue
       // never grows unbounded.
       size_t drop = g_queue.size();
       for (size_t k = 0; k < g_queue.size(); k++) {
@@ -251,7 +250,6 @@ void ImagingPost(std::shared_ptr<ImageJob> job) {
         g_queue.erase(g_queue.begin() + drop);
       } else {
         g_queue.pop_front();
-        g_skippedCaptures.fetch_add(1, std::memory_order_relaxed);
         OutputDebugStringW(L"ClipVault: image queue full - oldest capture skipped\n");
       }
     }
@@ -281,31 +279,23 @@ bool DibToBgra(const std::vector<u8>& header, const std::vector<u8>& bits, bool 
   unsigned long long need = (unsigned long long)stride * (unsigned long long)h;
   if (bits.size() < need) return false;
 
-  if (bi->biBitCount == 32) {
+  if (bi->biBitCount == 32 || bi->biBitCount == 24) {
+    const bool is32 = bi->biBitCount == 32;
+    const bool topDown = bi->biHeight < 0;
     bgra.resize((size_t)w * 4 * h);
-    bool topDown = bi->biHeight < 0;
     for (int row = 0; row < h; row++) {
       const u8* src = bits.data() + (size_t)row * stride;
       u8* dst = bgra.data() + (size_t)(topDown ? row : h - 1 - row) * w * 4;
-      memcpy(dst, src, (size_t)w * 4);
-    }
-    FixAlpha(bgra, alphaHint);
-    return true;
-  }
-
-  if (bi->biBitCount == 24) {
-    bgra.resize((size_t)w * 4 * h);
-    bool topDown = bi->biHeight < 0;
-    for (int row = 0; row < h; row++) {
-      const u8* src = bits.data() + (size_t)row * stride;
-      u8* dst = bgra.data() + (size_t)(topDown ? row : h - 1 - row) * w * 4;
-      for (int x = 0; x < w; x++) {
-        dst[x * 4 + 0] = src[x * 3 + 0];
-        dst[x * 4 + 1] = src[x * 3 + 1];
-        dst[x * 4 + 2] = src[x * 3 + 2];
-        dst[x * 4 + 3] = 0xFF;
+      if (is32) {
+        memcpy(dst, src, (size_t)w * 4);
+      } else {
+        for (int x = 0; x < w; x++) {
+          memcpy(dst + x * 4, src + x * 3, 3);
+          dst[x * 4 + 3] = 0xFF;
+        }
       }
     }
+    if (is32) FixAlpha(bgra, alphaHint);
     return true;
   }
 

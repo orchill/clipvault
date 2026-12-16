@@ -39,7 +39,7 @@ namespace {
 using namespace draw;
 
 constexpr wchar_t kClass[] = L"ClipVaultSettings";
-constexpr wchar_t kVersionText[] = L"ClipVault 1.6.3";
+constexpr wchar_t kVersionText[] = L"ClipVault 1.6.4";
 
 // Layout tokens (DIP, 4 px grid)
 constexpr int kClientW = 440;

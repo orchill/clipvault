@@ -774,6 +774,27 @@ void TrackHover(HWND hwnd) {
 
 static LRESULT CALLBACK EditProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
   switch (m) {
+    case WM_PAINT:
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS: {
+      // Placeholder: drawn by us so it follows the theme (the built-in cue banner
+      // is a fixed system grey that is hard to read on the dark themes).
+      LRESULT r = DefSubclassProc(h, m, w, l);
+      if (m == WM_PAINT && GetWindowTextLengthW(h) == 0) {
+        if (HDC dc = GetDC(h)) {
+          RECT rc;
+          SendMessageW(h, EM_GETRECT, 0, (LPARAM)&rc);
+          SetBkMode(dc, TRANSPARENT);
+          SetTextColor(dc, A().ui.th.textDim);
+          HGDIOBJ old = SelectObject(dc, A().ui.hUi);
+          DrawTextW(dc, L"Search clipboard", -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+          SelectObject(dc, old);
+          ReleaseDC(h, dc);
+        }
+      }
+      if (m != WM_PAINT) InvalidateRect(h, nullptr, FALSE);
+      return r;
+    }
     case WM_KEYDOWN:
       switch (w) {
         case VK_UP: PostMessageW(A().hwndMain, WM_APP_KEY, (WPARAM)KeyCmd::Up, 0); return 0;
@@ -1123,13 +1144,14 @@ static LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
     }
 
     case WM_DPICHANGED: {
+      // The OS-suggested rectangle scales the old pixel size; our size comes from
+      // the saved popup size and the new DPI instead, so re-place it ourselves.
       a.ui.ApplyDpi(hwnd, Settings::I().themeMode);
-      RECT* r = (RECT*)lParam;
-      SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
-                   SWP_NOZORDER | SWP_NOACTIVATE);
+      if (IsWindowVisible(hwnd)) a.PlacePopup(hwnd);
       Layout(hwnd);
       SendMessageW(a.hwndEdit, WM_SETFONT, (WPARAM)a.ui.hUi, TRUE);
       InvalidateRect(hwnd, nullptr, FALSE);
+      SettingsWindowRefresh();  // an open Settings window follows the new scale
       return 0;
     }
 
@@ -1196,7 +1218,6 @@ bool CreatePopupWindow(HINSTANCE hInst) {
                                0, 0, 100, 24, a.hwndMain, (HMENU)(INT_PTR)100, hInst, nullptr);
   SetWindowSubclass(a.hwndEdit, EditProc, 1, 0);
   SendMessageW(a.hwndEdit, WM_SETFONT, (WPARAM)a.ui.hUi, TRUE);
-  SendMessageW(a.hwndEdit, EM_SETCUEBANNER, TRUE, (LPARAM)L"Search clipboard");
 
   Layout(a.hwndMain);
   RebuildView();
