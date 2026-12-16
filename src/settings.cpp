@@ -38,7 +38,8 @@ bool Settings::Load() {
       L"version", L"hotkey",     L"autoPaste",    L"showTray",   L"startWithWindows",
       L"startInBackground", L"maxItems", L"persist", L"dupMode", L"autoCleanDays",
       L"maxImageMB", L"pauseMonitoring", L"clearOnExit", L"themeMode", L"compactRows",
-      L"hoverPreview", L"useWinV", L"winHistoryPrev", L"uiScale", L"popupWidth", L"popupHeight", L"firstRun", L"excludedApps"};
+      L"hoverPreview", L"useWinV", L"winHistoryPrev", L"uiScale", L"popupWidth", L"popupHeight", L"firstRun", L"excludedApps",
+      L"forgetSecrets", L"lastSeenVersion"};
   extraFields = Json::Obj();
   for (auto& kv : j.o) {
     bool known = false;
@@ -96,6 +97,9 @@ bool Settings::Load() {
   else
     firstRun = false;
 
+  forgetSecrets = j.get(L"forgetSecrets") ? j.get(L"forgetSecrets")->asBool(false) : false;
+  lastSeenVersion = j.asStr(L"lastSeenVersion", L"");
+
   if (const Json* ex = j.get(L"excludedApps"); ex && ex->t == Json::ARR) {
     excludedApps.clear();
     for (auto& v : ex->a)
@@ -131,6 +135,8 @@ bool Settings::Save() const {
   if (popupW > 0) j.set(L"popupWidth", Json::I(popupW));
   if (popupH > 0) j.set(L"popupHeight", Json::I(popupH));
   j.set(L"firstRun", Json::B(firstRun));
+  if (forgetSecrets) j.set(L"forgetSecrets", Json::B(true));
+  if (!lastSeenVersion.empty()) j.set(L"lastSeenVersion", Json::S(lastSeenVersion));
   Json arr = Json::Arr();
   for (auto& e : excludedApps) arr.a.push_back(Json::S(e));
   j.set(L"excludedApps", std::move(arr));

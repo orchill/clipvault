@@ -8,7 +8,8 @@ bool CreatePopupWindow(HINSTANCE hInst);
 void PopupReset();    // fresh open: clear search/filter/selection
 void PopupRefresh();  // contents changed: rebuild view (+ repaint when visible)
 void PopupRebuild();  // metrics/theme changed: re-layout + repaint
-void PopupActivateSelection();
+void PopupActivateSelection(bool plainText = false);
+void PopupActivateIndex(int index);  // paste the nth row (0-based); ignored when out of range
 void PopupDeleteSelection();
 void PopupPinSelection();
 void PopupCopySelection();

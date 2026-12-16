@@ -42,6 +42,7 @@ static Json SerializeItem(const Item& it) {
   j.set(L"ts", Json::I((i64)it.ts));
   j.set(L"size", Json::I((i64)it.size));
   j.set(L"pinned", Json::B(it.pinned));
+  if (it.forgetAt) j.set(L"forgetAt", Json::I((i64)it.forgetAt));
   j.set(L"src", Json::S(it.srcApp));
   return j;
 }
@@ -60,6 +61,7 @@ static bool ParseItem(const Json& j, Item& it) {
   it.ts = (u64)j.asInt(L"ts", 0);
   it.size = (u64)j.asInt(L"size", 0);
   it.pinned = j.asBool(L"pinned", false);
+  it.forgetAt = (u64)j.asInt(L"forgetAt", 0);
   it.srcApp = j.asStr(L"src", L"");
   it.textLower = ToLowerW(it.text);
   return it.id != 0 && it.hash != 0;

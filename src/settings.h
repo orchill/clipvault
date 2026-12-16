@@ -28,6 +28,7 @@ struct Settings {
   // Privacy
   bool pauseMonitoring = false;
   bool clearOnExit = false;
+  bool forgetSecrets = false;   // drop copied card numbers / keys after a minute
   std::vector<wstring> excludedApps;  // lower-case exe names, e.g. "keepass.exe"
 
   // Appearance
@@ -42,6 +43,7 @@ struct Settings {
   int popupW = 0, popupH = 0;  // popup size in unscaled DIP; 0 = default (set by dragging the edges)
 
   bool firstRun = true;
+  wstring lastSeenVersion;      // the "What's new" note was last shown for this version
 
   // Unknown top-level keys from older/newer config schemas, preserved on save
   // so an upgrade never silently deletes fields it does not understand.

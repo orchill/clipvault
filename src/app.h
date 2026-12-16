@@ -13,6 +13,8 @@ constexpr UINT WM_APP_TRAY = WM_APP + 2;         // tray icon callbacks
 constexpr UINT WM_APP_KEY = WM_APP + 3;          // wParam = KeyCmd from search edit
 constexpr UINT WM_APP_SHOWPOPUP = WM_APP + 4;    // second instance / tray
 constexpr UINT WM_APP_OPENSETTINGS = WM_APP + 6;
+constexpr UINT WM_APP_UPDATE_CHECKED = WM_APP + 7;  // lParam = UpdateCheckResult* (heap; UI frees)
+constexpr UINT WM_APP_UPDATE_READY = WM_APP + 8;    // lParam = UpdateDownloadResult* (heap; UI frees)
 // automation-only: requires this magic in lParam so stray window messages
 // in the WM_APP range can never open the settings window
 constexpr LPARAM OPENSETTINGS_MAGIC = 0x434C5631;
@@ -20,10 +22,11 @@ constexpr LPARAM OPENSETTINGS_MAGIC = 0x434C5631;
 constexpr int TIMER_PERSIST = 1;   // debounced metadata flush
 constexpr int TIMER_PASTE = 2;     // deferred Ctrl+V after focus restore
 constexpr int TIMER_CLEAN = 3;    // periodic auto-cleanup (6h)
+constexpr int TIMER_FORGET = 5;   // one-shot: remove copied secrets once their minute is up
 constexpr int TIMER_PREVIEW = 4;  // hover dwell before the large image preview shows
 constexpr int HOTKEY_ID = 1;
 
-enum class KeyCmd { Up, Down, PgUp, PgDn, Enter, Esc, Delete, Pin, Copy };
+enum class KeyCmd { Up, Down, PgUp, PgDn, Enter, EnterPlain, Esc, Delete, Pin, Copy };
 
 struct App {
   History history;
@@ -63,9 +66,14 @@ struct App {
   void OnClipboardUpdate();
   void OnImageReady(void* result);
   void OnKey(KeyCmd cmd);
-  void RestoreAndPaste(Item* it);   // set clipboard + close + optional Ctrl+V
+  void RestoreAndPaste(Item* it, bool plainText = false);   // set clipboard + close + optional Ctrl+V
+  void CheckForUpdates(HWND parent);  // user-started; asks before downloading anything
+  void OnUpdateChecked(void* result);
+  void OnUpdateReady(void* result);
+  HWND updateParent = nullptr;
+  void ForgetExpired();             // remove items whose forget time has passed, re-arm the timer
   void CopyAgain(const Item& it);   // set clipboard only
-  bool WriteToClipboard(const Item& it);
+  bool WriteToClipboard(const Item& it, bool plainText = false);
   bool CursorOverTrayIcon() const;
 
   void SchedulePersist();

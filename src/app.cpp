@@ -1,4 +1,7 @@
 #include "app.h"
+#include "sensitive.h"
+#include "update.h"
+#include "version.h"
 #include "capture.h"
 #include "imaging.h"
 #include "popup.h"
@@ -83,6 +86,8 @@ bool App::Init(HINSTANCE hInst) {
   ReapplyHotkey();
   UpdateTray();
   SyncWinVHook();
+  ForgetExpired();  // items that were due while ClipVault was closed
+  UpdateCleanup();  // the installer from a previous update, now that it has finished
 
   SetTimer(hwndMain, TIMER_CLEAN, 6ULL * 3600ULL * 1000ULL, nullptr);
   return true;
@@ -147,6 +152,62 @@ void App::UpdateTray() {
     g_nid.hIcon = hIconSmall ? hIconSmall : hIconApp;
     Shell_NotifyIconW(NIM_MODIFY, &g_nid);
   }
+}
+
+// ---------------------------------------------------------------- updates
+
+void App::CheckForUpdates(HWND parent) {
+  updateParent = parent;
+  UpdateCheckStart(hwndMain, WM_APP_UPDATE_CHECKED);
+}
+
+void App::OnUpdateChecked(void* p) {
+  std::unique_ptr<UpdateCheckResult> r((UpdateCheckResult*)p);
+  HWND owner = updateParent && IsWindow(updateParent) ? updateParent : nullptr;
+  if (r->kind == UpdateCheckResult::Error) {
+    MessageBoxW(owner, r->error.c_str(), L"ClipVault", MB_OK | MB_ICONINFORMATION);
+    return;
+  }
+  if (r->kind == UpdateCheckResult::UpToDate) {
+    MessageBoxW(owner, L"You're up to date. ClipVault " CV_VERSION L" is the latest version.", L"ClipVault",
+                MB_OK | MB_ICONINFORMATION);
+    return;
+  }
+  if (!RunningFromInstaller()) {
+    // portable copy: there is nothing to replace in place, so point to the download
+    if (MessageBoxW(owner, (L"ClipVault " + r->latest + L" is available. Open the download page?").c_str(),
+                    L"ClipVault", MB_YESNO | MB_ICONQUESTION) == IDYES)
+      ShellExecuteW(nullptr, L"open", L"https://github.com/orchill/clipvault/releases/latest", nullptr, nullptr,
+                    SW_SHOWNORMAL);
+    return;
+  }
+  if (MessageBoxW(owner,
+                  (L"ClipVault " + r->latest + L" is available. Update now?\n\nClipVault restarts and keeps your history.")
+                      .c_str(),
+                  L"ClipVault", MB_YESNO | MB_ICONQUESTION) == IDYES)
+    UpdateDownloadStart(hwndMain, WM_APP_UPDATE_READY, r->latest);
+}
+
+void App::OnUpdateReady(void* p) {
+  std::unique_ptr<UpdateDownloadResult> r((UpdateDownloadResult*)p);
+  HWND owner = updateParent && IsWindow(updateParent) ? updateParent : nullptr;
+  if (!r->ok) {
+    MessageBoxW(owner, r->error.c_str(), L"ClipVault", MB_OK | MB_ICONWARNING);
+    return;
+  }
+  // The checked installer runs silently, closes this copy, replaces the files and starts ClipVault again.
+  wstring cmd = L"\"" + r->installerPath + L"\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /relaunch=1";
+  STARTUPINFOW si{sizeof(si)};
+  PROCESS_INFORMATION pi{};
+  std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+  buf.push_back(0);
+  if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+    MessageBoxW(owner, L"Couldn't start the installer.", L"ClipVault", MB_OK | MB_ICONWARNING);
+    return;
+  }
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  ExitApp();
 }
 
 void App::ConfirmClearHistory(HWND parent) {
@@ -305,6 +366,8 @@ void App::OnClipboardUpdate() {
   if (c.text.size() > Item::kTextRamCap && !it.text.empty() && IS_HIGH_SURROGATE(it.text.back()))
     it.text.pop_back();
   it.textLower = ToLowerW(it.text);
+  if (s.forgetSecrets && c.type == ItemType::Text && LooksSensitive(c.text))
+    it.forgetAt = ts + 60 * 1000;  // removed a minute from now unless pinned
 
   // large payloads go to content-addressed blob files; metadata stays small
   auto writeBlob = [&](const string& ext, const void* data, size_t len) -> string {
@@ -337,6 +400,30 @@ void App::OnClipboardUpdate() {
   if (status < 0) return;
   SchedulePersist();  // only images count against the image budget (checked in OnImageReady)
   PopupRefresh();
+  if (status == 1) ForgetExpired();  // arms the timer when the new item carries a forget time
+}
+
+// Removes unpinned items whose forget time has passed, then sleeps until the next one.
+void App::ForgetExpired() {
+  u64 now = NowMs(), next = 0;
+  bool removed = false;
+  for (size_t i = 0; i < history.Items().size();) {
+    Item& it = history.Items()[i];
+    if (it.forgetAt && it.pinned) it.forgetAt = 0;  // pinning keeps it
+    if (it.forgetAt && it.forgetAt <= now) {
+      history.Remove(it.id);
+      removed = true;
+      continue;
+    }
+    if (it.forgetAt && (!next || it.forgetAt < next)) next = it.forgetAt;
+    i++;
+  }
+  if (removed) {
+    SchedulePersist();
+    PopupRefresh();
+  }
+  if (next) SetTimer(hwndMain, TIMER_FORGET, (UINT)std::max<u64>(next - now, 1000), nullptr);
+  else KillTimer(hwndMain, TIMER_FORGET);
 }
 
 void App::QueueMissingThumbs() {
@@ -381,10 +468,10 @@ void App::OnImageReady(void* result) {
 
 // ---------------------------------------------------------------- actions
 
-bool App::WriteToClipboard(const Item& it) {
+bool App::WriteToClipboard(const Item& it, bool plainText) {
   // the owner must be a real window: SetClipboardData can fail after
   // EmptyClipboard when the clipboard was opened with a NULL owner
-  bool ok = RestoreItemToClipboard(it, hwndMain);
+  bool ok = RestoreItemToClipboard(it, hwndMain, plainText);
   if (ok) {
     selfSeq = GetClipboardSequenceNumber();
     lastSelfHash = it.hash;
@@ -393,10 +480,10 @@ bool App::WriteToClipboard(const Item& it) {
   return ok;
 }
 
-void App::RestoreAndPaste(Item* it) {
+void App::RestoreAndPaste(Item* it, bool plainText) {
   if (!it) return;
   ALOG("RestoreAndPaste: id=%lld type=%d img=%s", (long long)it->id, (int)it->type, it->imgFile.c_str());
-  bool ok = WriteToClipboard(*it);
+  bool ok = WriteToClipboard(*it, plainText);
   if (!ok) {
     // restoration failed (blob missing / clipboard locked): keep the popup
     // open — the unchanged clipboard is the feedback, and the user can retry
@@ -417,7 +504,10 @@ void App::OnKey(KeyCmd cmd) {
       HidePopup(true);
       break;
     case KeyCmd::Enter:
-      PopupActivateSelection();
+      PopupActivateSelection(false);
+      break;
+    case KeyCmd::EnterPlain:
+      PopupActivateSelection(true);
       break;
     case KeyCmd::Delete:
       PopupDeleteSelection();
@@ -538,7 +628,7 @@ static void DoPasteTick() {
 static void ShowTrayMenu(HWND hwnd) {
   Settings& s = Settings::I();
   App& a = A();
-  enum { M_OPEN = 1001, M_SETTINGS, M_PAUSE, M_CLEAR, M_PASTE, M_STARTUP, M_QUIT };
+  enum { M_OPEN = 1001, M_SETTINGS, M_PAUSE, M_CLEAR, M_PASTE, M_STARTUP, M_UPDATE, M_QUIT };
 
   HMENU m = CreatePopupMenu();
   wstring openLabel = L"Open clipboard history" + wstring(L"\t") + HotkeyToString(s.hotkeyMods, s.hotkeyVk);
@@ -551,6 +641,7 @@ static void ShowTrayMenu(HWND hwnd) {
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(m, MF_STRING, M_CLEAR, L"Clear history…");
   AppendMenuW(m, MF_STRING, M_SETTINGS, L"Settings…");
+  AppendMenuW(m, MF_STRING, M_UPDATE, L"Check for updates…");
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(m, MF_STRING, M_QUIT, L"Quit");
   SetMenuDefaultItem(m, M_OPEN, FALSE);
@@ -570,6 +661,7 @@ static void ShowTrayMenu(HWND hwnd) {
     case M_PASTE: s.autoPaste = !s.autoPaste; a.CommitSettings(); break;
     case M_STARTUP: s.startWithWindows = !s.startWithWindows; a.CommitSettings(); break;
     case M_CLEAR: a.ConfirmClearHistory(hwnd); break;
+    case M_UPDATE: a.CheckForUpdates(nullptr); break;
     case M_QUIT: a.ExitApp(); break;
     default: break;
   }
@@ -609,6 +701,14 @@ LRESULT AppWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       else if (lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) ShowTrayMenu(hwnd);
       return 0;
 
+    case WM_APP_UPDATE_CHECKED:
+      a.OnUpdateChecked((void*)lParam);
+      return 0;
+
+    case WM_APP_UPDATE_READY:
+      a.OnUpdateReady((void*)lParam);
+      return 0;
+
     case WM_APP_OPENSETTINGS:
       if ((LPARAM)lParam == OPENSETTINGS_MAGIC) OpenSettingsWindow();
       return 0;
@@ -618,6 +718,8 @@ LRESULT AppWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       else if (wParam == TIMER_PASTE) {
         KillTimer(hwnd, TIMER_PASTE);
         DoPasteTick();
+      } else if (wParam == TIMER_FORGET) {
+        a.ForgetExpired();
       } else if (wParam == TIMER_CLEAN) {
         a.history.AutoClean(Settings::I().autoCleanDays);
         a.SchedulePersist();

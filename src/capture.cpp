@@ -198,6 +198,25 @@ static wstring HtmlToText(const std::vector<u8>& html) {
   return out;
 }
 
+// Password managers mark what they copy as "do not record". Windows' own history
+// honours these markers, so ClipVault does too. The clipboard must be open.
+static bool MarkedPrivate() {
+  static const UINT excl = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+  static const UINT ignore = RegisterClipboardFormatW(L"Clipboard Viewer Ignore");
+  static const UINT canInclude = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+  if (IsClipboardFormatAvailable(excl) || IsClipboardFormatAvailable(ignore)) return true;
+  if (IsClipboardFormatAvailable(canInclude)) {
+    if (HANDLE h = GetClipboardData(canInclude)) {
+      if (const DWORD* v = (const DWORD*)GlobalLock(h)) {
+        bool no = GlobalSize(h) >= sizeof(DWORD) && *v == 0;
+        GlobalUnlock(h);
+        if (no) return true;
+      }
+    }
+  }
+  return false;
+}
+
 CaptureResult CaptureClipboard() {
   CaptureResult r;
   UINT rtfFmt = RegisterClipboardFormatW(L"Rich Text Format");
@@ -211,6 +230,10 @@ CaptureResult CaptureClipboard() {
     return r;  // formats we don't understand -> skip silently
 
   if (!OpenClipboardRetry(nullptr)) return r;
+  if (MarkedPrivate()) {
+    CloseClipboard();
+    return r;
+  }
 
   r.srcApp = GetSourceApp();
 

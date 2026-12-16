@@ -155,7 +155,7 @@ wstring LoadFullText(const Item& it) {
 
 }  // namespace
 
-bool RestoreItemToClipboard(const Item& it, HWND owner) {
+bool RestoreItemToClipboard(const Item& it, HWND owner, bool plainText) {
   if (it.type == ItemType::Image) {
     // Build and validate the whole image payload BEFORE opening the
     // clipboard: a missing or corrupt blob must fail without clearing the
@@ -182,6 +182,9 @@ bool RestoreItemToClipboard(const Item& it, HWND owner) {
 
   ClipboardWriter w(owner);
   if (!w.ok()) return false;
+
+  if (plainText && (it.type == ItemType::Rtf || it.type == ItemType::Html))
+    return w.SetText(LoadFullText(it));
 
   switch (it.type) {
     case ItemType::Rtf: {

@@ -33,6 +33,7 @@ struct Item {
   u64 ts = 0;                // last-copied time (ms epoch)
   u64 size = 0;              // approximate payload size in bytes
   bool pinned = false;
+  u64 forgetAt = 0;          // ms epoch: remove this item then (0 = keep); see Settings::forgetSecrets
   wstring srcApp;            // source process (no .exe)
 
   ThumbPtr thumb;            // Gdiplus::Bitmap*, runtime-only, freed with the item

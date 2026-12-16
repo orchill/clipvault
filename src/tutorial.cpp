@@ -6,6 +6,7 @@
 #include "tutorial.h"
 #include "app.h"
 #include "ui_draw.h"
+#include "version.h"
 
 #include <windowsx.h>
 
@@ -19,13 +20,15 @@ using namespace draw;
 
 constexpr wchar_t kClass[] = L"ClipVaultTutorial";
 constexpr int kClientW = 400;
-constexpr int kClientH = 176;
+constexpr int kClientH = 188;
+constexpr int kNewsClientH = 236;
 constexpr int kMargin = 24;
 constexpr int kPages = 4;
 
 enum Btn { B_NONE = 0, B_SKIP, B_BACK, B_NEXT };
 
 struct State {
+  bool news = false;  // "What's new" note instead of the walkthrough
   HWND hwnd = nullptr;
   int page = 0;
   int hover = B_NONE;
@@ -41,15 +44,25 @@ int S(int dip) { return U().S(dip); }
 int TW(HDC dc, HFONT f, const std::wstring& s) { return TextW(dc, f, s); }
 
 // Four short steps: a small label, one or two plain sentences.
+int Pages() { return g.news ? 1 : kPages; }
+int ClientH() { return g.news ? kNewsClientH : kClientH; }
+
 const wchar_t* Label(int page) {
+  if (g.news) return L"NEW IN " CV_VERSION;
   static const wchar_t* t[kPages] = {L"LOCAL", L"COPY", L"OPEN", L"PASTE"};
   return t[page];
 }
 
 std::wstring Body(int page) {
+  if (g.news)
+    return L"Check for updates is in the tray menu and Settings.\n"
+           L"Password manager copies are no longer saved.\n"
+           L"Shift+Enter pastes without formatting.\n"
+           L"Alt+1 to Alt+9 pastes the first nine items.\n"
+           L"New setting: forget card numbers and keys.";
   switch (page) {
     case 0:
-      return L"Everything stays on this PC. No account, no cloud, no telemetry.";
+      return L"Your history stays on this PC. Nothing is uploaded.";
     case 1:
       return L"Copy like you always do. Text, images and files go into your history.";
     case 2: {
@@ -59,7 +72,7 @@ std::wstring Body(int page) {
       return k + L" opens the history in any app. Start typing to search it.";
     }
     default:
-      return L"Enter pastes the selected item. Ctrl+P pins it. Esc closes the list.";
+      return L"Enter pastes the selected item, Shift+Enter without formatting. Ctrl+P pins it. Esc closes the list.";
   }
 }
 
@@ -69,12 +82,12 @@ void Layout() {
   HDC dc = GetDC(g.hwnd);
   UiCtx& u = U();
   int w = S(kClientW), m = S(kMargin);
-  int by = S(kClientH) - S(kMargin) - S(32);
+  int by = S(ClientH()) - S(kMargin) - S(32);
   int nextW = TW(dc, u.hUiBold, L"got it") + S(32);
   if (nextW < S(72)) nextW = S(72);
   g.rNext = {w - m - nextW, by, w - m, by + S(32)};
   int skipW = TW(dc, u.hUi, L"skip") + S(24);
-  g.rSkip = {g.rNext.left - S(8) - skipW, by, g.rNext.left - S(8), by + S(32)};
+  g.rSkip = g.news ? RECT{} : RECT{g.rNext.left - S(8) - skipW, by, g.rNext.left - S(8), by + S(32)};
   g.rBack = {};
   ReleaseDC(g.hwnd, dc);
 }
@@ -113,22 +126,24 @@ void Paint(HWND hwnd) {
     int m = S(kMargin);
     RECT label = {m, m, rc.right - m, m + S(18)};
     Txt(dc, u.hUiSmall, t.accent, label, Label(g.page), DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    RECT body = {m, label.bottom + S(8), rc.right - m, label.bottom + S(64)};
+    RECT body = {m, label.bottom + S(8), rc.right - m, g.rNext.top - S(8)};
     Txt(dc, u.hUi, t.textDim, body, Body(g.page), DT_LEFT | DT_TOP | DT_WORDBREAK);
 
-    // thin segmented progress bar, filled up to the current step
-    int segGap = S(6), barH = S(4);
-    int barL = m, barR = g.rSkip.left - S(20);
-    int segW = (barR - barL - segGap * (kPages - 1)) / kPages;
-    int barY = g.rNext.top + (g.rNext.bottom - g.rNext.top - barH) / 2;
-    for (int i = 0; i < kPages; i++) {
-      RECT sg = {barL + i * (segW + segGap), barY, barL + i * (segW + segGap) + segW, barY + barH};
-      Gdiplus::SolidBrush b(Gc(i <= g.page ? t.accent : t.elevated));
-      gr.FillRectangle(&b, (int)sg.left, (int)sg.top, (int)(sg.right - sg.left), (int)(sg.bottom - sg.top));
-    }
+    if (!g.news) {
+      // thin segmented progress bar, filled up to the current step
+      int segGap = S(6), barH = S(4);
+      int barL = m, barR = g.rSkip.left - S(20);
+      int segW = (barR - barL - segGap * (kPages - 1)) / kPages;
+      int barY = g.rNext.top + (g.rNext.bottom - g.rNext.top - barH) / 2;
+      for (int i = 0; i < kPages; i++) {
+        RECT sg = {barL + i * (segW + segGap), barY, barL + i * (segW + segGap) + segW, barY + barH};
+        Gdiplus::SolidBrush b(Gc(i <= g.page ? t.accent : t.elevated));
+        gr.FillRectangle(&b, (int)sg.left, (int)sg.top, (int)(sg.right - sg.left), (int)(sg.bottom - sg.top));
+      }
 
-    Button(dc, gr, g.rSkip, L"skip", B_SKIP, false);
-    Button(dc, gr, g.rNext, g.page == kPages - 1 ? L"got it" : L"next", B_NEXT, true);
+    }
+    if (!g.news) Button(dc, gr, g.rSkip, L"skip", B_SKIP, false);
+    Button(dc, gr, g.rNext, g.page == Pages() - 1 ? L"got it" : L"next", B_NEXT, true);
   }
   BitBlt(wdc, 0, 0, rc.right, rc.bottom, dc, 0, 0, SRCCOPY);
   SelectObject(dc, oldBmp);
@@ -144,7 +159,7 @@ void Redraw() {
 }
 
 void Next() {
-  if (g.page >= kPages - 1) {
+  if (g.page >= Pages() - 1) {
     DestroyWindow(g.hwnd);
     return;
   }
@@ -170,6 +185,7 @@ void Press(int id) {
 }
 
 void CycleFocus(int dir) {
+  if (g.news) return;
   g.focus = (g.focus == B_SKIP) ? B_NEXT : B_SKIP;
   (void)dir;
   g.kbd = true;
@@ -185,7 +201,7 @@ LRESULT CALLBACK TutorialProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
       g.kbd = false;
       draw::ApplyThemedFrame(hwnd, U().th);
       Layout();
-      RECT wr{0, 0, S(kClientW), S(kClientH)};
+      RECT wr{0, 0, S(kClientW), S(ClientH())};
       AdjustWindowRectEx(&wr, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, FALSE, 0);
       int w = wr.right - wr.left, h = wr.bottom - wr.top;
       RECT work;
@@ -268,11 +284,12 @@ LRESULT CALLBACK TutorialProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
 }  // namespace
 
-void ShowTutorial() {
+static void Open(bool news) {
   if (g.hwnd) {
     SetForegroundWindow(g.hwnd);
     return;
   }
+  g.news = news;
   static bool registered = false;
   if (!registered) {
     WNDCLASSEXW wc{};
@@ -287,9 +304,9 @@ void ShowTutorial() {
     RegisterClassExW(&wc);
     registered = true;
   }
-  HWND hw = CreateWindowExW(0, kClass, L"Welcome to ClipVault",
+  HWND hw = CreateWindowExW(0, kClass, news ? L"What's new in ClipVault" : L"Welcome to ClipVault",
                             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT,
-                            S(kClientW), S(kClientH), nullptr, nullptr, GetModuleHandleW(nullptr),
+                            S(kClientW), S(ClientH()), nullptr, nullptr, GetModuleHandleW(nullptr),
                             nullptr);
   if (hw) {
     ShowWindow(hw, SW_SHOW);
@@ -297,5 +314,8 @@ void ShowTutorial() {
     SetFocus(hw);
   }
 }
+
+void ShowTutorial() { Open(false); }
+void ShowWhatsNew() { Open(true); }
 
 }  // namespace cv

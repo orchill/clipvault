@@ -18,7 +18,7 @@ namespace {
 constexpr wchar_t kClass[] = L"ClipVaultPopup";
 
 // context menu commands
-enum { CM_ACTIVATE = 2001, CM_PIN = 2002, CM_DELETE = 2003, CM_COPY = 2004, CM_OPENIMAGE = 2005 };
+enum { CM_ACTIVATE = 2001, CM_PIN = 2002, CM_DELETE = 2003, CM_COPY = 2004, CM_OPENIMAGE = 2005, CM_PLAIN = 2006 };
 
 struct PopupState {
   std::vector<Item*> view;
@@ -774,6 +774,13 @@ void TrackHover(HWND hwnd) {
 
 static LRESULT CALLBACK EditProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, DWORD_PTR) {
   switch (m) {
+    case WM_SYSKEYDOWN:
+      // Alt+1 .. Alt+9 paste the first nine rows
+      if (w >= '1' && w <= '9') {
+        if (!(l & (1 << 30))) PopupActivateIndex((int)(w - '1'));
+        return 0;
+      }
+      break;
     case WM_PAINT:
     case WM_SETFOCUS:
     case WM_KILLFOCUS: {
@@ -801,7 +808,10 @@ static LRESULT CALLBACK EditProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, D
         case VK_DOWN: PostMessageW(A().hwndMain, WM_APP_KEY, (WPARAM)KeyCmd::Down, 0); return 0;
         case VK_PRIOR: PostMessageW(A().hwndMain, WM_APP_KEY, (WPARAM)KeyCmd::PgUp, 0); return 0;
         case VK_NEXT: PostMessageW(A().hwndMain, WM_APP_KEY, (WPARAM)KeyCmd::PgDn, 0); return 0;
-        case VK_RETURN: PostMessageW(A().hwndMain, WM_APP_KEY, (WPARAM)KeyCmd::Enter, 0); return 0;
+        case VK_RETURN:
+          PostMessageW(A().hwndMain, WM_APP_KEY,
+                       (WPARAM)((GetKeyState(VK_SHIFT) & 0x8000) ? KeyCmd::EnterPlain : KeyCmd::Enter), 0);
+          return 0;
         case VK_ESCAPE: PostMessageW(A().hwndMain, WM_APP_KEY, (WPARAM)KeyCmd::Esc, 0); return 0;
         case VK_DELETE:
           // empty search: Delete removes the selected history item; with
@@ -1092,6 +1102,8 @@ static LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
       ClientToScreen(hwnd, &pt);
       HMENU m = CreatePopupMenu();
       AppendMenuW(m, MF_STRING, CM_ACTIVATE, L"Paste");
+      if (s.view[row]->type == ItemType::Rtf || s.view[row]->type == ItemType::Html)
+        AppendMenuW(m, MF_STRING, CM_PLAIN, L"Paste as plain text");
       AppendMenuW(m, MF_STRING, CM_COPY, L"Copy again");
       if (s.view[row]->type == ItemType::Image && !s.view[row]->imgFile.empty()) {
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
@@ -1111,6 +1123,9 @@ static LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
       switch (cmd) {
         case CM_ACTIVATE:
           if (it) a.RestoreAndPaste(it);
+          break;
+        case CM_PLAIN:
+          if (it) a.RestoreAndPaste(it, true);
           break;
         case CM_COPY:
           if (it) a.CopyAgain(*it);
@@ -1255,9 +1270,14 @@ void PopupRebuild() {
   InvalidateRect(A().hwndMain, nullptr, FALSE);
 }
 
-void PopupActivateSelection() {
+void PopupActivateSelection(bool plainText) {
   PopupState& s = *S();
-  if (s.sel >= 0 && s.sel < (int)s.view.size()) A().RestoreAndPaste(s.view[s.sel]);
+  if (s.sel >= 0 && s.sel < (int)s.view.size()) A().RestoreAndPaste(s.view[s.sel], plainText);
+}
+
+void PopupActivateIndex(int index) {
+  PopupState& s = *S();
+  if (index >= 0 && index < (int)s.view.size()) A().RestoreAndPaste(s.view[index]);
 }
 
 void PopupDeleteSelection() {

@@ -2,6 +2,7 @@
 #include "app.h"
 #include "settings.h"
 #include "tutorial.h"
+#include "version.h"
 
 #include <commctrl.h>
 #include <objidl.h>
@@ -54,7 +55,13 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int nCmdShow) {
   bool background = bgArg || nCmdShow == SW_HIDE || Settings::I().startInBackground;
   if (!background) A().ShowPopup();
 
+  // new installs get the walkthrough; upgraders get a short note about what changed, once
   if (firstRun) ShowTutorial();
+  else if (Settings::I().lastSeenVersion != CV_VERSION) ShowWhatsNew();
+  if (Settings::I().lastSeenVersion != CV_VERSION) {
+    Settings::I().lastSeenVersion = CV_VERSION;
+    Settings::I().Save();
+  }
 
   MSG msg;
   while (GetMessageW(&msg, nullptr, 0, 0) > 0) {

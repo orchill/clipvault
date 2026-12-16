@@ -207,7 +207,7 @@ theme (Windows 11; standard caption on Windows 10).
 `config.json` from older builds loads with these rules (no history or blob is touched):
 
 * Known keys load as-is; unknown keys (e.g. the legacy `checkUpdatesOnStartup`, which has no
-  effect — the app contains no networking) are **preserved byte-faithfully** and written back
+  effect — updates are only ever checked when the user asks) are **preserved byte-faithfully** and written back
   on every save. Nothing in a user's config is silently dropped.
 * A config file without an explicit `firstRun` key belongs to an existing user: the
   the first-run tutorial does not replay after an upgrade.
@@ -219,8 +219,16 @@ theme (Windows 11; standard caption on Windows 10).
 
 ## 9. Security / privacy
 
-* **No network code at all** — the binary contains no WinHTTP/WinInet/socket usage.
-  Everything is local; no telemetry, no accounts.
+* **Networking is limited to "Check for updates"** (`update.cpp`, WinHTTP). It runs only when
+  the user clicks it (tray menu or Settings), talks to github.com over HTTPS and sends no
+  clipboard data or identifiers. Nothing is checked in the background. History and settings
+  never leave the PC; there is no telemetry and there are no accounts.
+* **Updating:** the check reads the redirect of `/releases/latest` to learn the newest tag.
+  If it is newer, the user is asked; on yes the setup exe and `SHA256SUMS.txt` are downloaded
+  from that release, the exe's SHA-256 must match, and only then is it run silently
+  (`/VERYSILENT /CURRENTUSER /relaunch=1`). A portable copy is only pointed at the download
+  page. The checksum file comes from the same release, so this guards against corrupted
+  downloads, not against someone who controls the release itself; the binaries are unsigned.
 * Password-manager caveat, honestly: content itself cannot be classified as "sensitive"
   with any reliability. What *is* realistic: the clipboard **source process** is known at
   capture time (`GetClipboardOwner` → process name), so ClipVault supports an

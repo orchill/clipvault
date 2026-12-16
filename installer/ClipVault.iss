@@ -55,8 +55,15 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\ClipVault.exe"; Description: "Launch ClipVault"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; "Check for updates" runs this setup silently with /relaunch=1 and expects ClipVault to come back
+Filename: "{app}\ClipVault.exe"; Parameters: "/background"; Flags: nowait runasoriginaluser; Check: RelaunchRequested
 
 [Code]
+function RelaunchRequested: Boolean;
+begin
+  Result := ExpandConstant('{param:relaunch|0}') = '1';
+end;
+
 procedure CloseRunningClipVault;
 var
   Wnd: HWND;

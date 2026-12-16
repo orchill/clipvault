@@ -6,6 +6,7 @@
 // apply immediately through App::CommitSettings() — there is no Save button —
 // and the window is fully keyboard operable with a 2 px focus ring.
 #include "settings_window.h"
+#include "version.h"
 #include "app.h"
 #include "popup.h"
 #include "tutorial.h"
@@ -39,7 +40,7 @@ namespace {
 using namespace draw;
 
 constexpr wchar_t kClass[] = L"ClipVaultSettings";
-constexpr wchar_t kVersionText[] = L"ClipVault 1.6.4";
+constexpr wchar_t kVersionText[] = L"ClipVault " CV_VERSION;
 
 // Layout tokens (DIP, 4 px grid)
 constexpr int kClientW = 440;
@@ -367,6 +368,8 @@ void Build() {
 
   // ---- Privacy ----
   heading(L"Privacy");
+  toggle(L"Forget card numbers and keys after a minute", GetB(&Settings::forgetSecrets),
+         SetB(&Settings::forgetSecrets));
   g.texts.push_back({L"Apps to ignore — one name per line, e.g. keepass.exe. "
                      L"Nothing copied from them is saved.",
                      {x, y + S(2), x + colW, y + S(2) + S(40)}, false});
@@ -397,21 +400,24 @@ void Build() {
   g.rcFooterLine = {x, yFoot, x + colW, yFoot + 1};
   int fy = yFoot + S(12);
   g.rcVersion = {x, fy, x + S(140), fy + S(24)};
-  int right = x + colW;
-  auto link = [&](const wchar_t* label, std::function<void()> act) {
+  auto link = [&](const wchar_t* label, int rowY, int& edge, std::function<void()> act) {
     Control c;
     c.kind = Kind::Link;
     c.label = label;
     int w = TW(U().hUi, c.label);
-    c.r = {right - w, fy, right, fy + S(24)};
+    c.r = {edge - w, rowY, edge, rowY + S(24)};
     c.hit = Grow(c.r, S(4));
     c.act = act;
     g.c.push_back(c);
-    right -= w + S(20);
+    edge -= w + S(20);
   };
-  link(L"Open settings file", OpenSettingsFile);
-  link(L"How it works", [] { ShowTutorial(); });
-  g.clientH = fy + S(24) + S(16);
+  int right = x + colW;
+  link(L"Check for updates", fy, right, [] { A().CheckForUpdates(g.hwnd); });
+  int fy2 = fy + S(28);
+  right = x + colW;
+  link(L"Open settings file", fy2, right, OpenSettingsFile);
+  link(L"How it works", fy2, right, [] { ShowTutorial(); });
+  g.clientH = fy2 + S(24) + S(16);
 
   if (g.edit) {
     MoveWindow(g.edit, g.rcEdit.left + S(10), g.rcEdit.top + S(8),

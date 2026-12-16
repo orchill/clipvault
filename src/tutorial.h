@@ -6,4 +6,7 @@ namespace cv {
 // Opens the tutorial (or brings it to the front). It can be skipped on every page.
 void ShowTutorial();
 
+// A short "what's new" note, shown once after an update. One button closes it.
+void ShowWhatsNew();
+
 }  // namespace cv

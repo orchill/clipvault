@@ -1,0 +1,35 @@
+# Changelog
+
+## 1.6.5
+- New: "Check for updates" in the tray menu and Settings. It only runs when you click it. If there is a newer version it asks, downloads the installer, checks it against the published checksum, and restarts ClipVault with your history intact.
+- Copies from password managers are no longer saved.
+- `Shift+Enter` pastes without formatting. Right-click also has "Paste as plain text".
+- `Alt+1` to `Alt+9` paste the first nine items.
+- New setting: forget card numbers and keys after a minute (off by default).
+- A short "What's new" note shows once after an update.
+
+## 1.6.4
+- Faster image copying and pasting.
+- The popup re-centres itself when you move it between screens with different scaling.
+- The search placeholder follows the theme.
+- `SHA256SUMS.txt` works with `sha256sum -c` on Linux and macOS.
+
+## 1.6.3
+- Holding Delete no longer clears the history. Tapping it is not limited.
+
+## 1.6.2
+- Delete and pin respond to every click, so deleting quickly works.
+
+## 1.6.1
+- Shorter welcome tutorial.
+- The tray and window icon follows the theme.
+
+## 1.6.0
+- The popup can be resized by dragging its edges, and Settings has a Size option.
+- Experimental: use Win+V for ClipVault (Settings, Windows+V).
+
+## 1.5.0
+- Rose is the default theme, with Sage, Lavender, Sky and Apricot alongside Dark and Light.
+- Simpler Settings and tray menu.
+- First-run tutorial.
+- Windows installer and portable zip.

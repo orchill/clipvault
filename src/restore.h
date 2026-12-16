@@ -8,6 +8,7 @@ namespace cv {
 // Returns false when the clipboard is locked or the payload is unavailable.
 // `owner` should be a window of this process: with a NULL owner,
 // SetClipboardData can fail after EmptyClipboard.
-bool RestoreItemToClipboard(const Item& it, HWND owner = nullptr);
+bool RestoreItemToClipboard(const Item& it, HWND owner = nullptr, bool plainText = false);
+// plainText: RTF and HTML items are written as unformatted text only.
 
 }  // namespace cv

@@ -8,6 +8,8 @@ A lightweight, **native Windows clipboard manager**. ClipVault sits in your syst
 
 ![popup](screenshots/popup.png)
 
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
+
 ## Install
 
 Download from the [Releases](https://github.com/orchill/clipvault/releases) page:
@@ -15,6 +17,8 @@ Download from the [Releases](https://github.com/orchill/clipvault/releases) page
 - **`ClipVault_<version>_x64-setup.exe`** (recommended) — installs for your user only, no admin prompt, into a single folder (`%LOCALAPPDATA%\Programs\ClipVault`). Uninstall from Windows Settings → Apps; your clipboard history is kept unless you choose to delete it.
 - **`ClipVault_<version>_x64-portable.zip`** — unzip anywhere and run `ClipVault.exe`.
 - `SHA256SUMS.txt` — checksums for both downloads.
+
+To update later, right-click the tray icon and choose **Check for updates…** (or use the same link in Settings). Installed copies update themselves after you confirm; the portable zip just opens the download page.
 
 The executables are not code-signed yet, so Windows SmartScreen may show a warning the first time you run them.
 
@@ -49,7 +53,7 @@ Both built-in switches are reversible, and neither touches system files. Only pl
 
 ## Privacy
 
-Everything stays on your machine. ClipVault contains **no networking code at all** — no telemetry, no accounts, no cloud. You can pause monitoring, delete entries, clear history, disable persistence, and exclude specific apps (like a password manager) from ever being recorded.
+Your history stays on your machine: nothing you copy is ever uploaded, and there is no telemetry and no account. The only thing ClipVault connects to is GitHub, and only when you click **Check for updates**. You can pause monitoring, delete entries, clear history, disable persistence, and exclude specific apps from ever being recorded. Copies that a password manager marks as private are skipped automatically, and an optional setting forgets copied card numbers and access keys after a minute (it guesses from the text, so it is off by default).
 
 ## Performance
 
@@ -89,6 +93,8 @@ build\test_core.exe
 | `Ctrl+Shift+V` | Open / close history |
 | `↑` / `↓` | Select an entry |
 | `Enter` | Paste it back |
+| `Shift+Enter` | Paste without formatting |
+| `Alt+1` – `Alt+9` | Paste one of the first nine entries |
 | `Ctrl+P` | Pin / unpin |
 | `Del` | Delete entry |
 | `Esc` | Close |
@@ -102,7 +108,7 @@ Settings is one short window with changes applied immediately:
 - **General** — the shortcut, start with Windows, paste when you press Enter, remember history after restart
 - **Appearance** — theme (Rose by default; Sage, Lavender, Sky, Apricot, Dark, Light or match Windows) and Size
 - **Windows+V (experimental)** — see above
-- **Privacy** — apps to ignore (e.g. a password manager) and Clear history
+- **Privacy** — forget card numbers and keys after a minute, apps to ignore, and Clear history
 
 *How it works* replays the first-run tutorial. Less common options — history size (100 by default), image storage limit, duplicate handling, auto-clean, row density, image preview, tray icon, start hidden and clear-on-exit — have sensible defaults and live in `config.json`; *Open settings file* opens it.
 

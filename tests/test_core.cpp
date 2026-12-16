@@ -4,8 +4,10 @@
 #include "../src/history.h"
 #include "../src/imaging.h"
 #include "../src/restore.h"
+#include "../src/sensitive.h"
 #include "../src/settings.h"
 #include "../src/storage.h"
+#include "../src/update.h"
 #include "../src/theme.h"
 #include "../src/util.h"
 #include "../src/winv.h"
@@ -767,6 +769,57 @@ static void testWindowsHistory() {
   RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\ClipVaultTest");
 }
 
+static void testSensitiveText() {
+  puts("sensitive-text guess");
+  CHECK(LooksSensitive(L"4111 1111 1111 1111"));          // test Visa number, valid Luhn
+  CHECK(LooksSensitive(L"4111-1111-1111-1111"));
+  CHECK(LooksSensitive(L"  378282246310005\n"));          // 15-digit card
+  CHECK(!LooksSensitive(L"4111 1111 1111 1112"));         // fails Luhn
+  CHECK(!LooksSensitive(L"1234567890123"));               // 13 digits, fails Luhn
+  CHECK(!LooksSensitive(L"call me on 4111 1111 1111 1111 tomorrow"));
+  CHECK(LooksSensitive(L"sk-abcdefghijklmnopqrstuvwx"));
+  CHECK(LooksSensitive(L"ghp_abcdefghijklmnopqrstuvwxyz0123456789"));
+  CHECK(LooksSensitive(L"AKIAIOSFODNN7EXAMPLE"));
+  CHECK(LooksSensitive(L"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abc"));
+  CHECK(LooksSensitive(L"-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----"));
+  CHECK(LooksSensitive(L"Xk3pQ9vL2mN8rT5wY7zB1cD4"));    // long mixed token
+  CHECK(!LooksSensitive(L"da39a3ee5e6b4b0d3255bfef95601890afd80709"));  // git hash (hex only)
+  CHECK(!LooksSensitive(L"hello world"));
+  CHECK(!LooksSensitive(L"https://example.com/some/path"));
+  CHECK(!LooksSensitive(L"thisisjustalongwordwithoutdigits"));
+  CHECK(!LooksSensitive(L""));
+}
+
+static void testUpdateHelpers() {
+  puts("update helpers");
+  int v[3];
+  CHECK(ParseVersionTag(L"v1.6.5", v) && v[0] == 1 && v[1] == 6 && v[2] == 5);
+  CHECK(ParseVersionTag(L"v10.20.300", v) && v[2] == 300);
+  CHECK(!ParseVersionTag(L"1.6.5", v));
+  CHECK(!ParseVersionTag(L"v1.6", v));
+  CHECK(!ParseVersionTag(L"v1.6.5.1", v));
+  CHECK(!ParseVersionTag(L"v1.6.x", v));
+  CHECK(!ParseVersionTag(L"v1..5", v));
+  CHECK(!ParseVersionTag(L"v1.6.5-beta", v));
+  CHECK(!ParseVersionTag(L"", v));
+  CHECK(IsNewerVersion(L"v1.6.6", L"1.6.5"));
+  CHECK(IsNewerVersion(L"1.7.0", L"1.6.9"));
+  CHECK(IsNewerVersion(L"v1.6.10", L"1.6.9"));  // numeric, not text, comparison
+  CHECK(!IsNewerVersion(L"v1.6.5", L"1.6.5"));
+  CHECK(!IsNewerVersion(L"v1.6.4", L"1.6.5"));
+  CHECK(!IsNewerVersion(L"junk", L"1.6.5"));
+  CHECK(Sha256Hex("abc", 3) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  CHECK(Sha256Hex("", 0) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  std::string hex;
+  std::string sums = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  a.zip\r\n"
+                     "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB *b-setup.exe\n";
+  CHECK(FindChecksum(sums, "a.zip", hex) && hex == std::string(64, 'a'));
+  CHECK(FindChecksum(sums, "b-setup.exe", hex) && hex == std::string(64, 'b'));
+  CHECK(!FindChecksum(sums, "c.exe", hex));
+  CHECK(!FindChecksum("zz  a.zip\n", "a.zip", hex));
+  CHECK(!FindChecksum(std::string(64, 'g') + "  a.zip\n", "a.zip", hex));  // not hex
+}
+
 static void testWinVDecision() {
   printf("== experimental: Win+V hook decision logic (no real keys are sent) ==\n");
   bool sw = false;
@@ -823,6 +876,8 @@ int main() {
   testReviewFixes();
   testWindowsHistory();
   testWinVDecision();
+  testSensitiveText();
+  testUpdateHelpers();
 
   if (g_failed)
     printf("\nFAILED: %d check(s)\n", g_failed);
