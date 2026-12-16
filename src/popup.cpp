@@ -787,7 +787,9 @@ static LRESULT CALLBACK EditProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, D
           // search text present it forward-deletes in the field like a
           // normal text editor (was previously swallowed entirely)
           if (GetWindowTextLengthW(h) == 0) {
-            PostMessageW(A().hwndMain, WM_APP_KEY, (WPARAM)KeyCmd::Delete, 0);
+            // Holding the key must not wipe the history: only a fresh press deletes
+            // (bit 30 = key was already down, i.e. auto-repeat). Tapping is never limited.
+            if (!(l & (1 << 30))) PostMessageW(A().hwndMain, WM_APP_KEY, (WPARAM)KeyCmd::Delete, 0);
             return 0;
           }
           break;
