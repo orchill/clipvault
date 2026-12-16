@@ -129,6 +129,11 @@ bool ImportHistory(History& hist, const wstring& path, int& added, wstring& erro
       itemsJson = std::move(data);
       haveItems = true;
     } else {
+      // a picture blob must start like a PNG or JPEG, whatever its name says
+      bool isPng = name.size() > 4 && name.compare(name.size() - 4, 4, ".png") == 0;
+      bool isJpg = name.size() > 4 && name.compare(name.size() - 4, 4, ".jpg") == 0;
+      if (isPng && (data.size() < 4 || memcmp(data.data(), "PNG", 4) != 0)) continue;
+      if (isJpg && (data.size() < 3 || data[0] != 0xFF || data[1] != 0xD8 || data[2] != 0xFF)) continue;
       wstring dest = BlobDir() + L"\\" + Utf8ToUtf16(name);
       if (FileExistsW(dest) || WriteAllBytesAtomic(dest, data.data(), data.size())) blobs.push_back(name);
     }
@@ -146,13 +151,25 @@ bool ImportHistory(History& hist, const wstring& path, int& added, wstring& erro
   auto known = [&](u64 h) { return std::any_of(all.begin(), all.end(), [&](const Item& x) { return x.hash == h; }); };
   auto have = [&](const std::string& n) { return std::find(blobs.begin(), blobs.end(), n) != blobs.end(); };
   std::vector<i64> newIds;
+  // a stored file must be one this app would have written for the item: named after the item's
+  // hash, with an extension that fits the field (images: png/jpg; text blobs: txt/rtf/html)
+  auto fits = [](const Item& it, const std::string& name, bool image) {
+    if (name.size() < 18 || name.compare(0, 16, HashToHex(it.hash)) != 0) return false;
+    std::string ext = name.substr(17);
+    return image ? (ext == "png" || ext == "jpg") : (ext == "txt" || ext == "rtf" || ext == "html");
+  };
   for (auto& it : incoming) {
+    if (it.type < ItemType::Text || it.type > ItemType::Files) continue;
     if (known(it.hash)) continue;
-    if (!it.blobFile.empty() && !have(it.blobFile)) it.blobFile.clear();
-    if (!it.imgFile.empty() && !have(it.imgFile)) {
+    if (!it.blobFile.empty() && (!fits(it, it.blobFile, false) || !have(it.blobFile))) it.blobFile.clear();
+    if (!it.imgFile.empty() && (!fits(it, it.imgFile, true) || !have(it.imgFile))) {
       if (it.type == ItemType::Image) continue;  // nothing to show without the picture
       it.imgFile.clear();
     }
+    if (it.type != ItemType::Image) it.imgFile.clear();
+    // sizes drive the image budget: take them from the real file, never from the backup
+    const std::string& stored = it.imgFile.empty() ? it.blobFile : it.imgFile;
+    it.size = stored.empty() ? (u64)it.text.size() * sizeof(wchar_t) : FileSizeW(BlobDir() + L"\\" + Utf8ToUtf16(stored));
     it.id = nextId++;
     it.forgetAt = 0;
     newIds.push_back(it.id);

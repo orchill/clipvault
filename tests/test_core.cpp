@@ -856,6 +856,30 @@ static void testBackup() {
     CHECK(h3.TotalCount() == 0);
     DeleteFileQuiet(bad);
   }
+  // a backup whose items point at files that do not belong to them: the pointers are dropped,
+  // the claimed size is ignored
+  {
+    std::string js = R"({"version":1,"items":[{"id":7,"hash":"00000000000000aa","type":0,"text":"hello","blobFile":"00000000000000bb.rtf","size":9999999999}]})";
+    std::string f2 = "CVBACKU1";
+    auto entry = [&](const std::string& name, const std::string& body) {
+      u32 nl = (u32)name.size();
+      u64 sz = body.size();
+      f2.append((const char*)&nl, 4);
+      f2 += name;
+      f2.append((const char*)&sz, 8);
+      f2 += body;
+    };
+    entry("items.json", js);
+    entry("00000000000000bb.rtf", R"(x)");
+    std::wstring odd = DataDir() + L"\\odd.cvbackup";
+    WriteAllBytesAtomic(odd, f2.data(), f2.size());
+    History h4;
+    CHECK(ImportHistory(h4, odd, added, err) && added == 1);
+    Item* it = h4.FindHash(0xaa);
+    CHECK(it && it->blobFile.empty() && it->size == 5 * sizeof(wchar_t));  // wrong stem: pointer dropped, size from the text
+    DeleteFileQuiet(odd);
+    DeleteFileQuiet(DataDir() + L"\\00000000000000bb.rtf");
+  }
   DeleteFileQuiet(file);
 }
 

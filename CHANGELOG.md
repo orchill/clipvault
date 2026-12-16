@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.7.1
+- Importing a history backup is stricter: files must belong to the item that names them, pictures must be real PNG or JPEG files, and sizes come from the files themselves.
+
 ## 1.7.0
 - Long text opens in a preview: hover over it, or press `Tab` on the selected item.
 - Search also matches the app a copy came from, and allows a typo when nothing matches exactly.
