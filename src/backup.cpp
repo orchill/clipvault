@@ -59,6 +59,8 @@ bool ImageSize(const std::vector<u8>& d, bool png, u64& w, u64& h) {
     if (d[i] != 0xFF) return false;
     u8 m = d[i + 1];
     if (m == 0xFF) { i++; continue; }  // fill byte
+    // markers without a length, and the start of the image data, never come before the frame header
+    if (m == 0x00 || m == 0x01 || (m >= 0xD0 && m <= 0xD9) || m == 0xDA) return false;
     size_t len = ((size_t)d[i + 2] << 8) | d[i + 3];
     bool sof = m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC;
     if (sof) {

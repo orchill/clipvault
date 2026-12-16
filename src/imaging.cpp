@@ -87,7 +87,7 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
     // restart path: rebuild only the thumbnail from the stored blob
     wstring path = BlobDir() + L"\\" + Utf8ToUtf16(it.imgFile);
     Gdiplus::Bitmap decoded(path.c_str());
-    if (decoded.GetLastStatus() == Gdiplus::Ok)
+    if (decoded.GetLastStatus() == Gdiplus::Ok && (long long)decoded.GetWidth() * decoded.GetHeight() <= 64'000'000)
       it.thumb.reset(MakeThumbFromBitmap(&decoded, 96));
     ImageResult* res = new ImageResult();
     res->thumbOnly = true;

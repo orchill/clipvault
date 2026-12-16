@@ -82,6 +82,8 @@ static void ShowPreview(PopupState& s, Item* it, int row) {
   if (!isText) {
     wstring path = BlobDir() + L"\\" + Utf8ToUtf16(it->imgFile);
     src.reset(new Gdiplus::Bitmap(path.c_str()));
+    if (src->GetLastStatus() != Gdiplus::Ok || (unsigned long long)src->GetWidth() * src->GetHeight() > 64000000ull)
+      return;  // unreadable, or larger than a capture can be: never decode it
   }
 
   if (!g_hwndPreview) {

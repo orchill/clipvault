@@ -113,7 +113,7 @@ bool BuildImagePayloads(const Item& it, ImagePayloads& out) {
   Gdiplus::Bitmap bmp(path.c_str());
   if (bmp.GetLastStatus() != Gdiplus::Ok) return false;  // corrupt / undecodable
   UINT w = bmp.GetWidth(), h = bmp.GetHeight();
-  if (!w || !h) return false;
+  if (!w || !h || (unsigned long long)w * h > 64000000ull) return false;  // same cap as capture
   BuildDibs(&bmp, out.dibV5, out.dib);
   return !out.dibV5.empty() || !out.dib.empty();
 }

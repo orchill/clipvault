@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.7.3
+- Pictures are checked against the size limit again whenever ClipVault opens them (thumbnails, preview, paste), and the backup importer reads JPEG headers more carefully.
+
 ## 1.7.2
 - Importing a history backup also checks the full PNG signature, refuses pictures larger than a screen capture can be, and only accepts file types that fit the item.
 

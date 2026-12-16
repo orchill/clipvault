@@ -923,6 +923,30 @@ static void testBackup() {
     std::string badSig = png(10, 10);
     badSig[4] = 'X';                                                   // wrong tail of the signature
     CHECK(run(badSig, "00000000000000c1", item) == 0);
+    // a JPEG that puts a length-less marker (RST0) ahead of its frame header is not trusted
+    {
+      static const unsigned char jpg[] = {0xFF, 0xD8, 0xFF, 0xD0, 0x00, 0x04, 0x00, 0x00,
+                                          0xFF, 0xC0, 0x00, 0x0B, 8, 0x00, 0x0A, 0x00, 0x0A, 1, 1, 0x11, 0};
+      std::string j((const char*)jpg, sizeof(jpg));
+      std::string jf = "CVBACKU1";
+      auto entry = [&](const std::string& name, const std::string& data) {
+        u32 nl = (u32)name.size();
+        u64 sz = data.size();
+        jf.append((const char*)&nl, 4);
+        jf += name;
+        jf.append((const char*)&sz, 8);
+        jf += data;
+      };
+      entry("items.json", R"({"version":1,"items":[{"id":1,"hash":"00000000000000c2","type":3,"imgFile":"00000000000000c2.jpg"}]})");
+      entry("00000000000000c2.jpg", j);
+      std::wstring pth = DataDir() + L"\jpg.cvbackup";
+      WriteAllBytesAtomic(pth, jf.data(), jf.size());
+      History hj;
+      int n = 0;
+      std::wstring e;
+      CHECK(ImportHistory(hj, pth, n, e) && n == 0);
+      DeleteFileQuiet(pth);
+    }
   }
   DeleteFileQuiet(file);
 }
