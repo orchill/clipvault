@@ -1,0 +1,32 @@
+name: Test
+
+# Builds ClipVault and runs the unit tests on every push to main and on pull requests.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build ClipVault.exe
+        shell: cmd
+        run: |
+          call build.bat
+          if errorlevel 1 exit /b 1
+          if not exist ClipVault.exe exit /b 1
+
+      - name: Build and run unit tests
+        shell: cmd
+        run: |
+          cmake -S . -B build-tests -A x64 || exit /b 1
+          cmake --build build-tests --config Release --target test_core || exit /b 1
+          build-tests\Release\test_core.exe || exit /b 1

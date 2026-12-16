@@ -11,7 +11,7 @@ namespace cv {
 
 // Starts the check on a worker thread; the answer comes back on the UI thread as
 // WM_APP_UPDATE_CHECKED / WM_APP_UPDATE_READY posted to `notify`. Ignored while one is running.
-void UpdateCheckStart(HWND notify, UINT checkedMsg);
+bool UpdateCheckStart(HWND notify, UINT checkedMsg);  // false when a check or download is already running
 
 struct UpdateCheckResult {
   enum Kind { Error, UpToDate, Available } kind = Error;
@@ -38,6 +38,7 @@ std::string Sha256Hex(const void* data, size_t len);
 // true when this exe came from the installer (an uninstaller sits next to it), so it can be
 // updated in place by running the new setup; false for the portable zip.
 bool RunningFromInstaller();
+
 // Deletes the installer left in the temp folder by an earlier update (called at startup).
 void UpdateCleanup();
 

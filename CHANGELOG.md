@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.0
+- Long text opens in a preview: hover over it, or press `Tab` on the selected item.
+- Search also matches the app a copy came from, and allows a typo when nothing matches exactly.
+- Card numbers and obvious keys show as dots in the list. Pasting them still works.
+- Export and import your history from Settings (a `.cvbackup` file, not encrypted).
+- New option: check for updates once a day (off by default). It only changes the tray tooltip and menu; it never pops up.
+- Behind the scenes: the unit tests now run on every push.
+
 ## 1.6.6
 - "Forget card numbers and keys" now also covers text copied from web pages and documents, and restarts the minute if you copy the same thing again.
 

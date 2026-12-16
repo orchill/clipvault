@@ -67,6 +67,9 @@ struct App {
   void OnImageReady(void* result);
   void OnKey(KeyCmd cmd);
   void RestoreAndPaste(Item* it, bool plainText = false);   // set clipboard + close + optional Ctrl+V
+  wstring updateAvailable;            // newest version found by a check ("" = none / not checked)
+  bool updateSilent = false;          // the running check was started automatically: no dialogs
+  void MaybeAutoCheckUpdates();       // once a day, only if the user turned it on
   void CheckForUpdates(HWND parent);  // user-started; asks before downloading anything
   void OnUpdateChecked(void* result);
   void OnUpdateReady(void* result);

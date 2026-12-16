@@ -150,13 +150,15 @@ void DownloadThread(HWND notify, UINT msg, wstring version) {
 
 // ---------------------------------------------------------------- public
 
-void UpdateCheckStart(HWND notify, UINT checkedMsg) {
-  if (g_busy.exchange(true)) return;
+bool UpdateCheckStart(HWND notify, UINT checkedMsg) {
+  if (g_busy.exchange(true)) return false;
   try {
     std::thread(CheckThread, notify, checkedMsg).detach();
   } catch (...) {
     g_busy = false;
+    return false;
   }
+  return true;
 }
 
 void UpdateDownloadStart(HWND notify, UINT readyMsg, const wstring& version) {

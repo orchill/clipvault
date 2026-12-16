@@ -67,6 +67,36 @@ static bool ParseItem(const Json& j, Item& it) {
   return it.id != 0 && it.hash != 0;
 }
 
+Storage::Parse Storage::ParseItems(const u8* data, size_t len, std::vector<Item>& out) {
+  const char* jdata = (const char*)data;
+  size_t jlen = len;
+  // tolerate a UTF-8 BOM (e.g. files edited in Notepad)
+  if (jlen >= 3 && (u8)jdata[0] == 0xEF && (u8)jdata[1] == 0xBB && (u8)jdata[2] == 0xBF) {
+    jdata += 3;
+    jlen -= 3;
+  }
+  Json root;
+  if (!Json::parse(jdata, jlen, root)) return Parse::Corrupt;
+  if (root.get(L"version") && root.get(L"version")->asInt(0) != 1) return Parse::UnknownSchema;
+  const Json* arr = root.get(L"items");
+  if (!arr || arr->t != Json::ARR) return Parse::NotHistory;
+  for (auto& v : arr->a) {
+    Item it;
+    if (ParseItem(v, it)) out.push_back(std::move(it));
+  }
+  return Parse::Ok;
+}
+
+std::string Storage::Serialize(History& hist, bool skipExpiring) {
+  Json root = Json::Obj();
+  root.set(L"version", Json::I(1));
+  Json arr = Json::Arr();
+  for (auto& it : hist.Items())
+    if (!(skipExpiring && it.forgetAt)) arr.a.push_back(SerializeItem(it));
+  root.set(L"items", std::move(arr));
+  return root.dump();
+}
+
 bool Storage::Load(History& hist) {
   Settings& s = Settings::I();
   if (!s.persist) {
@@ -83,45 +113,31 @@ bool Storage::Load(History& hist) {
   if (!ReadAllBytes(ItemsPath(), raw)) return !FileExistsW(ItemsPath());
   if (raw.empty()) return false;
 
-  // tolerate a UTF-8 BOM (e.g. files edited in Notepad)
-  const char* jdata = (const char*)raw.data();
-  size_t jlen = raw.size();
-  if (jlen >= 3 && (u8)jdata[0] == 0xEF && (u8)jdata[1] == 0xBB && (u8)jdata[2] == 0xBF) {
-    jdata += 3;
-    jlen -= 3;
-  }
-  Json root;
-  if (!Json::parse(jdata, jlen, root)) {
-    // quarantine corrupt file, start fresh (spec: handle corruption gracefully)
-    wstring dead = ItemsPath() + L".corrupt." + std::to_wstring(GetTickCount64());
-    MoveFileExW(ItemsPath().c_str(), dead.c_str(), MOVEFILE_REPLACE_EXISTING);
-    return false;
-  }
-  if (root.get(L"version") && root.get(L"version")->asInt(0) != 1) {
-    // unknown schema: quarantine like corruption rather than mis-parsing
-    wstring deadv = ItemsPath() + L".unknown." + std::to_wstring(GetTickCount64());
-    MoveFileExW(ItemsPath().c_str(), deadv.c_str(), MOVEFILE_REPLACE_EXISTING);
-    return false;
-  }
-
-  const Json* arr = root.get(L"items");
-  if (!arr || arr->t != Json::ARR) return false;  // not a history file
-
   std::vector<Item> loaded;
-  {
-    for (auto& v : arr->a) {
-      Item it;
-      if (ParseItem(v, it)) {
-        // tolerate blobs that disappeared on disk
-        if (!it.blobFile.empty() &&
-            !FileExistsW(BlobDir() + L"\\" + Utf8ToUtf16(it.blobFile)))
-          it.blobFile.clear();
-        if (!it.imgFile.empty() && !FileExistsW(BlobDir() + L"\\" + Utf8ToUtf16(it.imgFile))) {
-          it.imgFile.clear();
-          it.imgW = it.imgH = 0;
-        }
-        loaded.push_back(std::move(it));
-      }
+  switch (ParseItems(raw.data(), raw.size(), loaded)) {
+    case Parse::Ok:
+      break;
+    case Parse::Corrupt: {
+      // quarantine corrupt file, start fresh (spec: handle corruption gracefully)
+      wstring dead = ItemsPath() + L".corrupt." + std::to_wstring(GetTickCount64());
+      MoveFileExW(ItemsPath().c_str(), dead.c_str(), MOVEFILE_REPLACE_EXISTING);
+      return false;
+    }
+    case Parse::UnknownSchema: {
+      // unknown schema: quarantine like corruption rather than mis-parsing
+      wstring deadv = ItemsPath() + L".unknown." + std::to_wstring(GetTickCount64());
+      MoveFileExW(ItemsPath().c_str(), deadv.c_str(), MOVEFILE_REPLACE_EXISTING);
+      return false;
+    }
+    case Parse::NotHistory:
+      return false;
+  }
+  // tolerate blobs that disappeared on disk
+  for (auto& it : loaded) {
+    if (!it.blobFile.empty() && !FileExistsW(BlobDir() + L"\\" + Utf8ToUtf16(it.blobFile))) it.blobFile.clear();
+    if (!it.imgFile.empty() && !FileExistsW(BlobDir() + L"\\" + Utf8ToUtf16(it.imgFile))) {
+      it.imgFile.clear();
+      it.imgW = it.imgH = 0;
     }
   }
   hist.AdoptLoaded(std::move(loaded));
@@ -136,12 +152,7 @@ bool Storage::Save(History& hist) {
     return !FileExistsW(ItemsPath());
   }
 
-  Json root = Json::Obj();
-  root.set(L"version", Json::I(1));
-  Json arr = Json::Arr();
-  for (auto& it : hist.Items()) arr.a.push_back(SerializeItem(it));
-  root.set(L"items", std::move(arr));
-  string out = root.dump();
+  string out = Serialize(hist);
   return WriteAllBytesAtomic(ItemsPath(), out.data(), out.size());
 }
 

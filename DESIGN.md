@@ -171,6 +171,18 @@ there; rendering code never hardcodes colors. It follows the starter tokens from
   apply immediately through `App::CommitSettings()` — there is no Save button. All controls
   are keyboard operable (Tab, arrows, Space/Enter) and show the 2 px focus ring only for
   keyboard focus.
+- **Popup source layout:** `popup.cpp` holds the window, input and layout; `popup_paint.cpp` the
+  drawing and hit testing; `popup_preview.cpp` the hover preview (image, or the full text of a long
+  item; `Tab` toggles it); `popup_internal.h` is the small shared header between them.
+- **Search:** `search.cpp` splits the query into words; every word must be in the item's text or
+  source app name. Only when nothing matches exactly does a second pass allow one typo per word
+  (Sellers approximate substring search, words of four letters or more).
+- **Hidden rows:** card numbers (Luhn) and well-known key formats are drawn as dots in the list
+  (`LooksSensitive(text, false)`); pasting still works. The optional forget-after-a-minute setting
+  uses the broader check.
+- **Backup:** `backup.cpp` writes a `.cvbackup` file (magic `CVBACKU1`, then name/size/bytes
+  entries: `items.json` and the blobs it names). Import accepts only those names, caps sizes,
+  never alters existing items and adds items whose content hash is new.
 - **First-run tutorial:** `tutorial.cpp` shows four short pages once on the first launch
   (what it keeps, the shortcut, Enter to paste, pinning + privacy). Every page has a visible
   *Skip tutorial* button; Esc and the close button also skip. It can be replayed from
@@ -223,6 +235,9 @@ theme (Windows 11; standard caption on Windows 10).
   the user clicks it (tray menu or Settings), talks to github.com over HTTPS and sends no
   clipboard data or identifiers. Nothing is checked in the background. History and settings
   never leave the PC; there is no telemetry and there are no accounts.
+* **Daily check (opt-in):** with `autoUpdateCheck` on, the same check runs at startup and every
+  six hours if the last success is over a day old. It never shows a dialog; a found update only
+  changes the tray tooltip and menu text and the Settings footer. Off by default.
 * **Updating:** the check reads the redirect of `/releases/latest` to learn the newest tag.
   If it is newer, the user is asked; on yes the setup exe and `SHA256SUMS.txt` are downloaded
   from that release, the exe's SHA-256 must match, and only then is it run silently

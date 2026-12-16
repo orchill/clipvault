@@ -25,7 +25,7 @@ bool StartsWith(const wstring& s, const wchar_t* p) { return s.compare(0, wcslen
 
 }  // namespace
 
-bool LooksSensitive(const wstring& in) {
+bool LooksSensitive(const wstring& in, bool includeGenericTokens) {
   // trim whitespace around the copy
   size_t a = in.find_first_not_of(L" \t\r\n"), b = in.find_last_not_of(L" \t\r\n");
   if (a == wstring::npos) return false;
@@ -56,7 +56,7 @@ bool LooksSensitive(const wstring& in) {
 
   // generic secret: long, mixed upper/lower/digit, only token characters.
   // All-hex strings (git hashes, checksums) are deliberately left alone.
-  if (t.size() < 24) return false;
+  if (!includeGenericTokens || t.size() < 24) return false;
   bool up = false, low = false, dig = false, hexOnly = true;
   for (wchar_t c : t) {
     bool isUp = c >= L'A' && c <= L'Z', isLow = c >= L'a' && c <= L'z', isDig = c >= L'0' && c <= L'9';

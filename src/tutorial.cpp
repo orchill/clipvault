@@ -55,11 +55,11 @@ const wchar_t* Label(int page) {
 
 std::wstring Body(int page) {
   if (g.news)
-    return L"Check for updates is in the tray menu and Settings.\n"
-           L"Password manager copies are no longer saved.\n"
-           L"Shift+Enter pastes without formatting.\n"
-           L"Alt+1 to Alt+9 pastes the first nine items.\n"
-           L"New setting: forget card numbers and keys.";
+    return L"Long text opens in a preview: hover, or press Tab.\n"
+           L"Search also finds app names and forgives typos.\n"
+           L"Card numbers and keys show as dots in the list.\n"
+           L"Export and import your history in Settings.\n"
+           L"Optional: check for updates once a day.";
   switch (page) {
     case 0:
       return L"Your history stays on this PC. Nothing is uploaded.";

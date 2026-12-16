@@ -38,6 +38,7 @@ struct Item {
 
   ThumbPtr thumb;            // Gdiplus::Bitmap*, runtime-only, freed with the item
   bool thumbPending = false; // transient: thumbnail regeneration queued
+  signed char hideRow = -1;  // runtime: -1 not checked, 0 show text, 1 looks like a card/key (list shows dots)
 
   u64 DisplaySize() const;
   // text stored in RAM per item; full text above this goes to a blob file

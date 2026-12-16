@@ -4,8 +4,8 @@
 1 ICON "app.ico"
 
 1 VERSIONINFO
- FILEVERSION 1,6,6,0
- PRODUCTVERSION 1,6,6,0
+ FILEVERSION 1,7,0,0
+ PRODUCTVERSION 1,7,0,0
  FILEOS 0x40004L
  FILETYPE 0x1L
 BEGIN
@@ -15,12 +15,12 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "ClipVault"
       VALUE "FileDescription", "ClipVault - lightweight clipboard history"
-      VALUE "FileVersion", "1.6.6.0"
+      VALUE "FileVersion", "1.7.0.0"
       VALUE "InternalName", "ClipVault"
       VALUE "LegalCopyright", "MIT License"
       VALUE "OriginalFilename", "ClipVault.exe"
       VALUE "ProductName", "ClipVault"
-      VALUE "ProductVersion", "1.6.6.0"
+      VALUE "ProductVersion", "1.7.0.0"
     END
   END
   BLOCK "VarFileInfo"

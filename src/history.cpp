@@ -1,4 +1,5 @@
 #include "history.h"
+#include "search.h"
 
 #include <objidl.h>
 #include <algorithm>
@@ -204,15 +205,21 @@ void History::SweepOrphanBlobs() {
 
 void History::BuildView(const wstring& searchLower, int filter, std::vector<Item*>& out) {
   out.clear();
-  bool searching = !searchLower.empty();
-  for (auto& it : items_) {
-    if (filter == 1 && (it.type != ItemType::Text && it.type != ItemType::Rtf &&
-                        it.type != ItemType::Html && it.type != ItemType::Files))
-      continue;
-    if (filter == 2 && it.type != ItemType::Image) continue;
-    if (filter == 3 && !it.pinned) continue;
-    if (searching && it.textLower.find(searchLower) == wstring::npos) continue;
-    out.push_back(&it);
+  std::vector<wstring> tokens = SplitSearchTokens(searchLower);
+  // exact matches first; only when there are none, allow one typo per word
+  for (int pass = 0; pass < 2; pass++) {
+    bool fuzzy = pass == 1;
+    if (fuzzy && (tokens.empty() || !out.empty())) break;
+    for (auto& it : items_) {
+      if (filter == 1 && (it.type != ItemType::Text && it.type != ItemType::Rtf &&
+                          it.type != ItemType::Html && it.type != ItemType::Files))
+        continue;
+      if (filter == 2 && it.type != ItemType::Image) continue;
+      if (filter == 3 && !it.pinned) continue;
+      if (!tokens.empty() && !SearchMatches(it.textLower, ToLowerW(it.srcApp), tokens, fuzzy)) continue;
+      out.push_back(&it);
+    }
+    if (tokens.empty()) break;
   }
 }
 

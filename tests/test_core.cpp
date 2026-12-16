@@ -3,7 +3,9 @@
 #include "../src/capture.h"
 #include "../src/history.h"
 #include "../src/imaging.h"
+#include "../src/backup.h"
 #include "../src/restore.h"
+#include "../src/search.h"
 #include "../src/sensitive.h"
 #include "../src/settings.h"
 #include "../src/storage.h"
@@ -788,6 +790,93 @@ static void testSensitiveText() {
   CHECK(!LooksSensitive(L"https://example.com/some/path"));
   CHECK(!LooksSensitive(L"thisisjustalongwordwithoutdigits"));
   CHECK(!LooksSensitive(L""));
+  // strict mode (used to hide list rows): clear-cut cases only
+  CHECK(LooksSensitive(L"4111 1111 1111 1111", false));
+  CHECK(LooksSensitive(L"ghp_abcdefghijklmnopqrstuvwxyz0123456789", false));
+  CHECK(!LooksSensitive(L"Xk3pQ9vL2mN8rT5wY7zB1cD4", false));
+}
+
+static void testBackup() {
+  puts("history backup");
+  CHECK(IsValidBackupEntryName("items.json"));
+  CHECK(IsValidBackupEntryName("0123456789abcdef.png"));
+  CHECK(IsValidBackupEntryName("0123456789abcdef.html"));
+  CHECK(!IsValidBackupEntryName("..\\evil.png"));
+  CHECK(!IsValidBackupEntryName("0123456789abcdef.exe"));
+  CHECK(!IsValidBackupEntryName("0123456789ABCDEF.png"));
+  CHECK(!IsValidBackupEntryName("items.json.bak"));
+  CHECK(!IsValidBackupEntryName(""));
+
+  std::wstring file = DataDir() + L"\\test.cvbackup";
+  std::wstring err;
+  int added = 0;
+  {
+    History h;
+    Item a = makeTextItem("bk-text", L"backup text", false);
+    h.Add(std::move(a));
+    Item b = makeTextItem("bk-pinned", L"pinned text", false);
+    h.Add(std::move(b));
+    h.SetPinned(h.FindHash(Fnv64("bk-pinned", 9))->id, true);
+    Item sec = makeTextItem("bk-secret", L"4111 1111 1111 1111", false);
+    sec.forgetAt = 123456;  // about to be forgotten: must not be exported
+    h.Add(std::move(sec));
+    CHECK(ExportHistory(h, file, err));
+  }
+  {
+    History h2;  // empty history imports everything except the expiring item
+    CHECK(ImportHistory(h2, file, added, err) && added == 2);
+    CHECK(h2.TotalCount() == 2);
+    CHECK(h2.FindHash(Fnv64("bk-text", 7)) != nullptr);
+    Item* p = h2.FindHash(Fnv64("bk-pinned", 9));
+    CHECK(p && p->pinned && p->text == L"pinned text");
+    CHECK(h2.FindHash(Fnv64("bk-secret", 9)) == nullptr);
+    // importing again changes nothing
+    CHECK(ImportHistory(h2, file, added, err) && added == 0 && h2.TotalCount() == 2);
+  }
+  // damaged and foreign files are refused
+  {
+    History h3;
+    std::vector<u8> raw;
+    CHECK(ReadAllBytes(file, raw));
+    std::wstring bad = DataDir() + L"\\bad.cvbackup";
+    WriteAllBytesAtomic(bad, "not a backup at all", 19);
+    CHECK(!ImportHistory(h3, bad, added, err));
+    raw.resize(raw.size() / 2);  // cut in half
+    WriteAllBytesAtomic(bad, raw.data(), raw.size());
+    CHECK(!ImportHistory(h3, bad, added, err));
+    // an entry with a path in its name
+    std::string evil = "CVBACKU1";
+    u32 nl = 8;
+    evil.append((const char*)&nl, 4);
+    evil += "..\\x.png";
+    u64 zero = 0;
+    evil.append((const char*)&zero, 8);
+    WriteAllBytesAtomic(bad, evil.data(), evil.size());
+    CHECK(!ImportHistory(h3, bad, added, err));
+    CHECK(h3.TotalCount() == 0);
+    DeleteFileQuiet(bad);
+  }
+  DeleteFileQuiet(file);
+}
+
+static void testSearch() {
+  puts("search matching");
+  auto toks = SplitSearchTokens(L"  foo   bar ");
+  CHECK(toks.size() == 2 && toks[0] == L"foo" && toks[1] == L"bar");
+  CHECK(SplitSearchTokens(L"   ").empty());
+  CHECK(SearchMatches(L"meeting notes for monday", L"", SplitSearchTokens(L"monday meeting"), false));
+  CHECK(!SearchMatches(L"meeting notes", L"", SplitSearchTokens(L"monday"), false));
+  CHECK(SearchMatches(L"some text", L"chrome", SplitSearchTokens(L"chrome"), false));       // by source app
+  CHECK(SearchMatches(L"invoice from acme", L"chrome", SplitSearchTokens(L"acme chrome"), false));
+  CHECK(!SearchMatches(L"meeting", L"", SplitSearchTokens(L"meetnig"), false));              // exact only
+  CHECK(SearchMatches(L"meeting", L"", SplitSearchTokens(L"meetnig"), true) == false);       // swap = 2 edits
+  CHECK(SearchMatches(L"meeting", L"", SplitSearchTokens(L"meting"), true));                 // one letter missing
+  CHECK(SearchMatches(L"meeting", L"", SplitSearchTokens(L"meetiing"), true));               // one extra
+  CHECK(SearchMatches(L"meeting", L"", SplitSearchTokens(L"meeding"), true));                // one wrong
+  CHECK(!SearchMatches(L"cat", L"", SplitSearchTokens(L"cot"), true));                       // short words stay exact
+  CHECK(ApproxContains(L"hello world", L"wrld", 1));
+  CHECK(!ApproxContains(L"hello world", L"wxxd", 1));
+  CHECK(ApproxContains(L"abc", L"", 1));
 }
 
 static void testUpdateHelpers() {
@@ -878,6 +967,8 @@ int main() {
   testWinVDecision();
   testSensitiveText();
   testUpdateHelpers();
+  testSearch();
+  testBackup();
 
   if (g_failed)
     printf("\nFAILED: %d check(s)\n", g_failed);

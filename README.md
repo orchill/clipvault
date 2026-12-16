@@ -20,7 +20,7 @@ Download from the [Releases](https://github.com/orchill/clipvault/releases) page
 
 To update later, right-click the tray icon and choose **Check for updates…** (or use the same link in Settings). Installed copies update themselves after you confirm; the portable zip just opens the download page.
 
-The executables are not code-signed yet, so Windows SmartScreen may show a warning the first time you run them.
+The executables are not code-signed, so Windows SmartScreen may show a warning the first time you run them.
 
 ## How it works
 
@@ -32,10 +32,10 @@ The executables are not code-signed yet, so Windows SmartScreen may show a warni
 
 - **Full history** of text, rich text (RTF), HTML, emojis, fancy Unicode, images and copied files
 - **Format-preserving restore** — an image goes back as an image, RTF as RTF, files as a file list
-- **Search as you type** plus filters: All / Text / Images / Pinned
+- **Search as you type** plus filters: All / Text / Images / Pinned. It also matches the app a copy came from (try "chrome") and forgives a typo when nothing matches exactly
 - **Pin** the entries you use often — pinned items never age out
 - **Duplicate handling** — copying the same thing again moves it to the top
-- **Large image preview** on hover; right-click an image for *Open image*
+- **Large preview** on hover for images and long text (press `Tab` to peek at the selected item); right-click an image for *Open image*
 - **Resizable** — drag any edge or corner of the list to make it bigger or smaller (it remembers), or pick Small / Normal / Large / Extra large under Settings → Size to scale everything
 - **Simple and easy to start** — a short skippable tutorial on first launch, a handful of settings, and eight themes (Rose by default; Sage, Lavender, Sky, Apricot, Dark, Light, or match Windows) with 4.5:1 text contrast
 - **System tray** integration: open, pause monitoring, paste-on-Enter, start with Windows, clear history
@@ -53,7 +53,7 @@ Both built-in switches are reversible, and neither touches system files. Only pl
 
 ## Privacy
 
-Your history stays on your machine: nothing you copy is ever uploaded, and there is no telemetry and no account. The only thing ClipVault connects to is GitHub, and only when you click **Check for updates**. You can pause monitoring, delete entries, clear history, disable persistence, and exclude specific apps from ever being recorded. Copies that a password manager marks as private are skipped automatically, and an optional setting forgets copied card numbers and access keys after a minute (it guesses from the text, so it is off by default).
+Your history stays on your machine: nothing you copy is ever uploaded, and there is no telemetry and no account. The only thing ClipVault connects to is GitHub: when you click **Check for updates**, and once a day if you turn on "Check for updates once a day" in Settings (it is off by default). You can pause monitoring, delete entries, clear history, disable persistence, and exclude specific apps from ever being recorded. Copies that a password manager marks as private are skipped automatically, and an optional setting forgets copied card numbers and access keys after a minute (it guesses from the text, so it is off by default). Card numbers and obvious keys also show as dots in the list so they are not readable over your shoulder.
 
 ## Performance
 
@@ -95,6 +95,7 @@ build\test_core.exe
 | `Enter` | Paste it back |
 | `Shift+Enter` | Paste without formatting |
 | `Alt+1` – `Alt+9` | Paste one of the first nine entries |
+| `Tab` | Peek at the whole selected entry |
 | `Ctrl+P` | Pin / unpin |
 | `Del` | Delete entry |
 | `Esc` | Close |
@@ -105,10 +106,10 @@ build\test_core.exe
 
 Settings is one short window with changes applied immediately:
 
-- **General** — the shortcut, start with Windows, paste when you press Enter, remember history after restart
+- **General** — the shortcut, start with Windows, paste when you press Enter, remember history after restart, check for updates once a day
 - **Appearance** — theme (Rose by default; Sage, Lavender, Sky, Apricot, Dark, Light or match Windows) and Size
 - **Windows+V (experimental)** — see above
-- **Privacy** — forget card numbers and keys after a minute, apps to ignore, and Clear history
+- **Privacy** — forget card numbers and keys after a minute, apps to ignore, Clear history, and Export / Import of your history to a `.cvbackup` file (not encrypted, so keep it private)
 
 *How it works* replays the first-run tutorial. Less common options — history size (100 by default), image storage limit, duplicate handling, auto-clean, row density, image preview, tray icon, start hidden and clear-on-exit — have sensible defaults and live in `config.json`; *Open settings file* opens it.
 

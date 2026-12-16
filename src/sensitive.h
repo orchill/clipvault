@@ -6,6 +6,8 @@
 
 namespace cv {
 
-bool LooksSensitive(const wstring& text);
+// includeGenericTokens = false limits it to the clear-cut cases (card numbers, well-known key
+// prefixes, JWTs, private key blocks), which is what the list uses to hide a row.
+bool LooksSensitive(const wstring& text, bool includeGenericTokens = true);
 
 }  // namespace cv

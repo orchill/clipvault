@@ -27,10 +27,14 @@ add_executable(ClipVault WIN32
   src/theme.cpp
   src/util.cpp
   src/popup.cpp
+  src/popup_paint.cpp
+  src/popup_preview.cpp
   src/settings_window.cpp
   src/tutorial.cpp
   src/appicon.cpp
+  src/backup.cpp
   src/sensitive.cpp
+  src/search.cpp
   src/update.cpp
   src/winv.cpp
   resources/app.rc
@@ -44,7 +48,7 @@ target_compile_definitions(ClipVault PRIVATE
 
 # inbox system libraries only — no third-party dependencies
 target_link_libraries(ClipVault PRIVATE
-  gdi32 user32 shell32 advapi32 comctl32 dwmapi gdiplus winhttp
+  gdi32 user32 shell32 advapi32 comctl32 dwmapi gdiplus winhttp comdlg32
 )
 
 if (MSVC)
@@ -101,7 +105,9 @@ add_executable(test_core EXCLUDE_FROM_ALL
   src/util.cpp
   src/imaging.cpp
   src/restore.cpp
+  src/backup.cpp
   src/sensitive.cpp
+  src/search.cpp
   src/update.cpp
 )
 target_compile_definitions(test_core PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)

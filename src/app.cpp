@@ -87,6 +87,7 @@ bool App::Init(HINSTANCE hInst) {
   UpdateTray();
   SyncWinVHook();
   ForgetExpired();  // items that were due while ClipVault was closed
+  MaybeAutoCheckUpdates();
   UpdateCleanup();  // the installer from a previous update, now that it has finished
 
   SetTimer(hwndMain, TIMER_CLEAN, 6ULL * 3600ULL * 1000ULL, nullptr);
@@ -137,7 +138,8 @@ void App::UpdateTray() {
     g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     g_nid.uCallbackMessage = WM_APP_TRAY;
     g_nid.hIcon = hIconSmall ? hIconSmall : hIconApp;
-    lstrcpynW(g_nid.szTip, L"ClipVault", ARRAYSIZE(g_nid.szTip));
+    lstrcpynW(g_nid.szTip, updateAvailable.empty() ? L"ClipVault" : L"ClipVault — update available",
+              ARRAYSIZE(g_nid.szTip));
     g_trayAdded = Shell_NotifyIconW(NIM_ADD, &g_nid) != 0;
     if (!g_trayAdded) {
       // try again with a newer struct size (older shell compatibility is not needed,
@@ -150,6 +152,8 @@ void App::UpdateTray() {
     g_trayAdded = false;
   } else if (g_trayAdded) {
     g_nid.hIcon = hIconSmall ? hIconSmall : hIconApp;
+    lstrcpynW(g_nid.szTip, updateAvailable.empty() ? L"ClipVault" : L"ClipVault — update available",
+              ARRAYSIZE(g_nid.szTip));
     Shell_NotifyIconW(NIM_MODIFY, &g_nid);
   }
 }
@@ -158,12 +162,32 @@ void App::UpdateTray() {
 
 void App::CheckForUpdates(HWND parent) {
   updateParent = parent;
+  updateSilent = false;  // a click while an automatic check runs turns it into a visible one
   UpdateCheckStart(hwndMain, WM_APP_UPDATE_CHECKED);
+}
+
+void App::MaybeAutoCheckUpdates() {
+  Settings& s = Settings::I();
+  if (!s.autoUpdateCheck) return;
+  u64 now = NowMs();
+  if (s.lastUpdateCheck && now - s.lastUpdateCheck < 24ULL * 3600 * 1000) return;
+  updateSilent = true;
+  if (!UpdateCheckStart(hwndMain, WM_APP_UPDATE_CHECKED)) updateSilent = false;
 }
 
 void App::OnUpdateChecked(void* p) {
   std::unique_ptr<UpdateCheckResult> r((UpdateCheckResult*)p);
   HWND owner = updateParent && IsWindow(updateParent) ? updateParent : nullptr;
+  const bool silent = updateSilent;
+  updateSilent = false;
+  if (r->kind != UpdateCheckResult::Error) {
+    Settings::I().lastUpdateCheck = NowMs();
+    Settings::I().Save();
+    updateAvailable = r->kind == UpdateCheckResult::Available ? r->latest : L"";
+    UpdateTray();             // the tooltip says when there is an update
+    SettingsWindowRefresh();  // and so does the Settings footer
+  }
+  if (silent) return;  // automatic check: never interrupt with a dialog
   if (r->kind == UpdateCheckResult::Error) {
     MessageBoxW(owner, r->error.c_str(), L"ClipVault", MB_OK | MB_ICONINFORMATION);
     return;
@@ -641,7 +665,9 @@ static void ShowTrayMenu(HWND hwnd) {
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(m, MF_STRING, M_CLEAR, L"Clear history…");
   AppendMenuW(m, MF_STRING, M_SETTINGS, L"Settings…");
-  AppendMenuW(m, MF_STRING, M_UPDATE, L"Check for updates…");
+  wstring updLabel = A().updateAvailable.empty() ? wstring(L"Check for updates…")
+                                                 : L"Update available: " + A().updateAvailable + L"…";
+  AppendMenuW(m, MF_STRING, M_UPDATE, updLabel.c_str());
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(m, MF_STRING, M_QUIT, L"Quit");
   SetMenuDefaultItem(m, M_OPEN, FALSE);
@@ -721,6 +747,7 @@ LRESULT AppWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       } else if (wParam == TIMER_FORGET) {
         a.ForgetExpired();
       } else if (wParam == TIMER_CLEAN) {
+        a.MaybeAutoCheckUpdates();
         a.history.AutoClean(Settings::I().autoCleanDays);
         a.SchedulePersist();
         PopupRefresh();

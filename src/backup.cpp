@@ -1,0 +1,181 @@
+#include "backup.h"
+#include "storage.h"
+
+#include <algorithm>
+
+namespace cv {
+
+namespace {
+
+constexpr char kMagic[8] = {'C', 'V', 'B', 'A', 'C', 'K', 'U', '1'};
+constexpr u64 kMaxItemsJson = 64ull << 20;
+constexpr u64 kMaxBlob = 1ull << 30;
+
+struct File {
+  HANDLE h = INVALID_HANDLE_VALUE;
+  ~File() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
+  bool Write(const void* p, size_t n) {
+    DWORD put = 0;
+    const u8* b = (const u8*)p;
+    while (n) {
+      DWORD chunk = n > (1u << 24) ? (1u << 24) : (DWORD)n;
+      if (!WriteFile(h, b, chunk, &put, nullptr) || put != chunk) return false;
+      b += chunk;
+      n -= chunk;
+    }
+    return true;
+  }
+  bool Read(void* p, size_t n) {
+    DWORD got = 0;
+    u8* b = (u8*)p;
+    while (n) {
+      DWORD chunk = n > (1u << 24) ? (1u << 24) : (DWORD)n;
+      if (!ReadFile(h, b, chunk, &got, nullptr) || got != chunk) return false;
+      b += chunk;
+      n -= chunk;
+    }
+    return true;
+  }
+};
+
+bool WriteEntry(File& f, const std::string& name, const void* data, u64 size) {
+  u32 nl = (u32)name.size();
+  return f.Write(&nl, 4) && f.Write(name.data(), name.size()) && f.Write(&size, 8) && f.Write(data, (size_t)size);
+}
+
+bool HexChar(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }
+
+}  // namespace
+
+bool IsValidBackupEntryName(const std::string& n) {
+  if (n == "items.json") return true;
+  size_t dot = n.find('.');
+  if (dot != 16 || n.size() > 21) return false;
+  for (size_t i = 0; i < 16; i++)
+    if (!HexChar(n[i])) return false;
+  std::string ext = n.substr(17);
+  return ext == "png" || ext == "jpg" || ext == "txt" || ext == "rtf" || ext == "html";
+}
+
+bool ExportHistory(History& hist, const wstring& path, wstring& error) {
+  File f;
+  f.h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (f.h == INVALID_HANDLE_VALUE) {
+    error = L"Couldn't create the file.";
+    return false;
+  }
+  std::string json = Storage::Serialize(hist, true);
+  bool ok = f.Write(kMagic, sizeof(kMagic)) && WriteEntry(f, "items.json", json.data(), json.size());
+  std::vector<std::string> done;
+  for (auto& it : hist.Items()) {
+    if (it.forgetAt) continue;
+    for (const std::string* name : {&it.blobFile, &it.imgFile}) {
+      if (!ok || name->empty() || !IsValidBackupEntryName(*name) ||
+          std::find(done.begin(), done.end(), *name) != done.end())
+        continue;
+      std::vector<u8> bytes;
+      if (!ReadAllBytes(BlobDir() + L"\\" + Utf8ToUtf16(*name), bytes)) continue;  // a missing blob is skipped
+      ok = WriteEntry(f, *name, bytes.data(), bytes.size());
+      done.push_back(*name);
+    }
+  }
+  if (!ok) {
+    error = L"Couldn't write the file (is the disk full?).";
+    CloseHandle(f.h);
+    f.h = INVALID_HANDLE_VALUE;
+    DeleteFileW(path.c_str());
+    return false;
+  }
+  return true;
+}
+
+bool ImportHistory(History& hist, const wstring& path, int& added, wstring& error) {
+  added = 0;
+  File f;
+  f.h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  LARGE_INTEGER total{};
+  if (f.h == INVALID_HANDLE_VALUE || !GetFileSizeEx(f.h, &total)) {
+    error = L"Couldn't open the file.";
+    return false;
+  }
+  char magic[8];
+  if (!f.Read(magic, 8) || memcmp(magic, kMagic, 8) != 0) {
+    error = L"This isn't a ClipVault backup file.";
+    return false;
+  }
+  u64 left = (u64)total.QuadPart - 8;
+  std::vector<u8> itemsJson;
+  std::vector<std::string> blobs;  // blobs that were written or already present
+  bool haveItems = false;
+  while (left >= 4) {
+    u32 nl = 0;
+    if (!f.Read(&nl, 4)) break;
+    left -= 4;
+    if (nl == 0 || nl > 64 || left < nl + 8ull) { error = L"The backup file is damaged."; return false; }
+    std::string name(nl, '\0');
+    u64 size = 0;
+    if (!f.Read(&name[0], nl) || !f.Read(&size, 8)) { error = L"The backup file is damaged."; return false; }
+    left -= nl + 8ull;
+    if (size > left) { error = L"The backup file is damaged."; return false; }
+    left -= size;
+    bool isJson = name == "items.json";
+    if (!IsValidBackupEntryName(name) || size > (isJson ? kMaxItemsJson : kMaxBlob)) {
+      error = L"The backup file contains something ClipVault doesn't recognise.";
+      return false;
+    }
+    std::vector<u8> data((size_t)size);
+    if (size && !f.Read(data.data(), data.size())) { error = L"The backup file is damaged."; return false; }
+    if (isJson) {
+      itemsJson = std::move(data);
+      haveItems = true;
+    } else {
+      wstring dest = BlobDir() + L"\\" + Utf8ToUtf16(name);
+      if (FileExistsW(dest) || WriteAllBytesAtomic(dest, data.data(), data.size())) blobs.push_back(name);
+    }
+  }
+  std::vector<Item> incoming;
+  if (!haveItems || Storage::ParseItems(itemsJson.data(), itemsJson.size(), incoming) != Storage::Parse::Ok) {
+    error = L"The backup file is damaged.";
+    return false;
+  }
+
+  // merge: keep everything already here, add what is new, then respect the history size limit
+  std::vector<Item> all = std::move(hist.Items());
+  i64 nextId = 1;
+  for (auto& it : all) nextId = std::max<i64>(nextId, it.id + 1);
+  auto known = [&](u64 h) { return std::any_of(all.begin(), all.end(), [&](const Item& x) { return x.hash == h; }); };
+  auto have = [&](const std::string& n) { return std::find(blobs.begin(), blobs.end(), n) != blobs.end(); };
+  std::vector<i64> newIds;
+  for (auto& it : incoming) {
+    if (known(it.hash)) continue;
+    if (!it.blobFile.empty() && !have(it.blobFile)) it.blobFile.clear();
+    if (!it.imgFile.empty() && !have(it.imgFile)) {
+      if (it.type == ItemType::Image) continue;  // nothing to show without the picture
+      it.imgFile.clear();
+    }
+    it.id = nextId++;
+    it.forgetAt = 0;
+    newIds.push_back(it.id);
+    all.push_back(std::move(it));
+    added++;
+  }
+  // newest unpinned items win when the import would exceed the limit
+  std::stable_sort(all.begin(), all.end(), [](const Item& a, const Item& b) {
+    if (a.pinned != b.pinned) return a.pinned;
+    return a.ts > b.ts;
+  });
+  int keep = Settings::I().maxItems;
+  int unpinned = 0;
+  for (size_t i = 0; i < all.size();) {
+    if (!all[i].pinned && ++unpinned > keep) {
+      if (std::find(newIds.begin(), newIds.end(), all[i].id) != newIds.end() && added > 0) added--;
+      all.erase(all.begin() + i);
+    } else {
+      i++;
+    }
+  }
+  hist.AdoptLoaded(std::move(all));
+  return true;
+}
+
+}  // namespace cv
