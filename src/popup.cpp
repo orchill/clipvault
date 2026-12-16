@@ -1024,9 +1024,9 @@ static LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
 
     case WM_LBUTTONDBLCLK: {
       // The second press of a double-click arrives here instead of as
-      // WM_LBUTTONDOWN. Only a double-click on a row's body pastes; on the
-      // pin/delete buttons or the scrollbar it does nothing, so a fast
-      // double-click on delete removes one item, not two.
+      // WM_LBUTTONDOWN. Only a double-click on a row's body pastes. The pin and
+      // delete buttons treat every press as a normal click, so deleting
+      // quickly works: each click removes one item, with no cooldown.
       int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
       int listH = s.rcList.bottom - s.rcList.top;
       if (s.totalRowsPx > listH && x >= s.rcList.right - a.ui.S(12)) return 0;
@@ -1039,7 +1039,7 @@ static LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         RECT pr, dr;
         PinBtnRect(s, row, &pr);
         DelBtnRect(s, row, &dr);
-        if (InRect(pr, x, y) || InRect(dr, x, y)) return 0;
+        if (InRect(pr, x, y) || InRect(dr, x, y)) return PopupWndProc(hwnd, WM_LBUTTONDOWN, wParam, lParam);
         s.sel = row;
         a.RestoreAndPaste(s.view[row]);
       }
