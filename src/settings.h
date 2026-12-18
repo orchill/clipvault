@@ -30,6 +30,7 @@ struct Settings {
   bool clearOnExit = false;
   bool autoUpdateCheck = false; // look for a newer version once a day (off by default)
   u64 lastUpdateCheck = 0;      // ms epoch of the last successful check
+  bool pasteOnClick = false;    // a single click on a row pastes it (default: double-click)
   bool forgetSecrets = false;   // drop copied card numbers / keys after a minute
   std::vector<wstring> excludedApps;  // lower-case exe names, e.g. "keepass.exe"
 

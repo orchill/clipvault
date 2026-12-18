@@ -666,6 +666,13 @@ static void testAuditConfig() {
   s.hoverPreview = true;
   CHECK(s.Load());
   CHECK(s.hoverPreview == false);
+  // paste-on-click round-trips and defaults to off
+  s.pasteOnClick = true;
+  CHECK(s.Save());
+  s.pasteOnClick = false;
+  CHECK(s.Load());
+  CHECK(s.pasteOnClick == true);
+  s.pasteOnClick = false;
   // #15: out-of-range values are clamped or reset
   const char* wild =
       "{\"dupMode\":7,\"themeMode\":-1,\"autoCleanDays\":-5,\"maxImageMB\":-1,"

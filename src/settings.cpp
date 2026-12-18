@@ -39,7 +39,7 @@ bool Settings::Load() {
       L"startInBackground", L"maxItems", L"persist", L"dupMode", L"autoCleanDays",
       L"maxImageMB", L"pauseMonitoring", L"clearOnExit", L"themeMode", L"compactRows",
       L"hoverPreview", L"useWinV", L"winHistoryPrev", L"uiScale", L"popupWidth", L"popupHeight", L"firstRun", L"excludedApps",
-      L"forgetSecrets", L"lastSeenVersion", L"autoUpdateCheck", L"lastUpdateCheck"};
+      L"pasteOnClick", L"forgetSecrets", L"lastSeenVersion", L"autoUpdateCheck", L"lastUpdateCheck"};
   extraFields = Json::Obj();
   for (auto& kv : j.o) {
     bool known = false;
@@ -97,6 +97,7 @@ bool Settings::Load() {
   else
     firstRun = false;
 
+  pasteOnClick = j.get(L"pasteOnClick") ? j.get(L"pasteOnClick")->asBool(false) : false;
   forgetSecrets = j.get(L"forgetSecrets") ? j.get(L"forgetSecrets")->asBool(false) : false;
   lastSeenVersion = j.asStr(L"lastSeenVersion", L"");
   autoUpdateCheck = j.get(L"autoUpdateCheck") ? j.get(L"autoUpdateCheck")->asBool(false) : false;
@@ -137,6 +138,7 @@ bool Settings::Save() const {
   if (popupW > 0) j.set(L"popupWidth", Json::I(popupW));
   if (popupH > 0) j.set(L"popupHeight", Json::I(popupH));
   j.set(L"firstRun", Json::B(firstRun));
+  if (pasteOnClick) j.set(L"pasteOnClick", Json::B(true));
   if (forgetSecrets) j.set(L"forgetSecrets", Json::B(true));
   if (autoUpdateCheck) j.set(L"autoUpdateCheck", Json::B(true));
   if (lastUpdateCheck) j.set(L"lastUpdateCheck", Json::I((i64)lastUpdateCheck));

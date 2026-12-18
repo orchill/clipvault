@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.7.4
+- New setting, **Paste with a single click**: one click on an item pastes it, instead of a double-click. Off by default.
+
 ## 1.7.3
 - Pictures are checked against the size limit again whenever ClipVault opens them (thumbnails, preview, paste), and the backup importer reads JPEG headers more carefully.
 

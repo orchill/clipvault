@@ -508,6 +508,7 @@ static LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         }
         s.sel = row;
         InvalidateRect(hwnd, nullptr, FALSE);
+        if (Settings::I().pasteOnClick) a.RestoreAndPaste(s.view[row]);
       }
       return 0;
     }
@@ -531,7 +532,8 @@ static LRESULT CALLBACK PopupWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         DelBtnRect(s, row, &dr);
         if (InRect(pr, x, y) || InRect(dr, x, y)) return PopupWndProc(hwnd, WM_LBUTTONDOWN, wParam, lParam);
         s.sel = row;
-        a.RestoreAndPaste(s.view[row]);
+        // with "single click" on, the first press already pasted; don't paste twice
+        if (!Settings::I().pasteOnClick) a.RestoreAndPaste(s.view[row]);
       }
       return 0;
     }

@@ -106,7 +106,7 @@ build\test_core.exe
 
 Settings is one short window with changes applied immediately:
 
-- **General** — the shortcut, start with Windows, paste when you press Enter, remember history after restart, check for updates once a day
+- **General** — the shortcut, start with Windows, paste when you press Enter, paste with a single click, remember history after restart, check for updates once a day
 - **Appearance** — theme (Rose by default; Sage, Lavender, Sky, Apricot, Dark, Light or match Windows) and Size
 - **Windows+V (experimental)** — see above
 - **Privacy** — forget card numbers and keys after a minute, apps to ignore, Clear history, and Export / Import of your history to a `.cvbackup` file (not encrypted, so keep it private)
