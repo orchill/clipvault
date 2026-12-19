@@ -43,7 +43,6 @@ bool WriteEntry(File& f, const std::string& name, const void* data, u64 size) {
   return f.Write(&nl, 4) && f.Write(name.data(), name.size()) && f.Write(&size, 8) && f.Write(data, (size_t)size);
 }
 
-// Width and height of a PNG or JPEG read from its header, without decoding any pixels.
 bool ImageSize(const std::vector<u8>& d, bool png, u64& w, u64& h) {
   auto be32 = [&](size_t i) { return ((u64)d[i] << 24) | ((u64)d[i + 1] << 16) | ((u64)d[i + 2] << 8) | d[i + 3]; };
   if (png) {
@@ -58,8 +57,8 @@ bool ImageSize(const std::vector<u8>& d, bool png, u64& w, u64& h) {
   while (i + 4 <= d.size()) {
     if (d[i] != 0xFF) return false;
     u8 m = d[i + 1];
-    if (m == 0xFF) { i++; continue; }  // fill byte
-    // markers without a length, and the start of the image data, never come before the frame header
+    if (m == 0xFF) { i++; continue; }
+
     if (m == 0x00 || m == 0x01 || (m >= 0xD0 && m <= 0xD9) || m == 0xDA) return false;
     size_t len = ((size_t)d[i + 2] << 8) | d[i + 3];
     bool sof = m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC;
@@ -77,7 +76,7 @@ bool ImageSize(const std::vector<u8>& d, bool png, u64& w, u64& h) {
 
 bool HexChar(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }
 
-}  // namespace
+}
 
 bool IsValidBackupEntryName(const std::string& n) {
   if (n == "items.json") return true;
@@ -106,7 +105,7 @@ bool ExportHistory(History& hist, const wstring& path, wstring& error) {
           std::find(done.begin(), done.end(), *name) != done.end())
         continue;
       std::vector<u8> bytes;
-      if (!ReadAllBytes(BlobDir() + L"\\" + Utf8ToUtf16(*name), bytes)) continue;  // a missing blob is skipped
+      if (!ReadAllBytes(BlobDir() + L"\\" + Utf8ToUtf16(*name), bytes)) continue;
       ok = WriteEntry(f, *name, bytes.data(), bytes.size());
       done.push_back(*name);
     }
@@ -137,7 +136,7 @@ bool ImportHistory(History& hist, const wstring& path, int& added, wstring& erro
   }
   u64 left = (u64)total.QuadPart - 8;
   std::vector<u8> itemsJson;
-  std::vector<std::string> blobs;  // blobs that were written or already present
+  std::vector<std::string> blobs;
   bool haveItems = false;
   while (left >= 4) {
     u32 nl = 0;
@@ -161,11 +160,11 @@ bool ImportHistory(History& hist, const wstring& path, int& added, wstring& erro
       itemsJson = std::move(data);
       haveItems = true;
     } else {
-      // a picture blob must start like a PNG or JPEG, whatever its name says
+
       bool isPng = name.size() > 4 && name.compare(name.size() - 4, 4, ".png") == 0;
       bool isJpg = name.size() > 4 && name.compare(name.size() - 4, 4, ".jpg") == 0;
       if (isPng || isJpg) {
-        // must be a real picture header, and no larger than a screen capture is allowed to be
+
         u64 iw = 0, ih = 0;
         if (!ImageSize(data, isPng, iw, ih) || iw == 0 || ih == 0 || iw * ih > 64000000ull) continue;
       }
@@ -179,20 +178,18 @@ bool ImportHistory(History& hist, const wstring& path, int& added, wstring& erro
     return false;
   }
 
-  // merge: keep everything already here, add what is new, then respect the history size limit
   std::vector<Item> all = std::move(hist.Items());
   i64 nextId = 1;
   for (auto& it : all) nextId = std::max<i64>(nextId, it.id + 1);
   auto known = [&](u64 h) { return std::any_of(all.begin(), all.end(), [&](const Item& x) { return x.hash == h; }); };
   auto have = [&](const std::string& n) { return std::find(blobs.begin(), blobs.end(), n) != blobs.end(); };
   std::vector<i64> newIds;
-  // a stored file must be one this app would have written for the item: named after the item's
-  // hash, with an extension that fits the field (images: png/jpg; text blobs: txt/rtf/html)
+
   auto fits = [](const Item& it, const std::string& name, bool image) {
     if (name.size() < 18 || name.compare(0, 16, HashToHex(it.hash)) != 0) return false;
     std::string ext = name.substr(17);
     if (image) return it.type == ItemType::Image && (ext == "png" || ext == "jpg");
-    // text blobs: the extension has to fit the item's type
+
     if (ext == "txt") return it.type == ItemType::Text || it.type == ItemType::Rtf || it.type == ItemType::Html;
     return (ext == "rtf" && it.type == ItemType::Rtf) || (ext == "html" && it.type == ItemType::Html);
   };
@@ -201,11 +198,11 @@ bool ImportHistory(History& hist, const wstring& path, int& added, wstring& erro
     if (known(it.hash)) continue;
     if (!it.blobFile.empty() && (!fits(it, it.blobFile, false) || !have(it.blobFile))) it.blobFile.clear();
     if (!it.imgFile.empty() && (!fits(it, it.imgFile, true) || !have(it.imgFile))) {
-      if (it.type == ItemType::Image) continue;  // nothing to show without the picture
+      if (it.type == ItemType::Image) continue;
       it.imgFile.clear();
     }
     if (it.type != ItemType::Image) it.imgFile.clear();
-    // sizes drive the image budget: take them from the real file, never from the backup
+
     const std::string& stored = it.imgFile.empty() ? it.blobFile : it.imgFile;
     it.size = stored.empty() ? (u64)it.text.size() * sizeof(wchar_t) : FileSizeW(BlobDir() + L"\\" + Utf8ToUtf16(stored));
     it.id = nextId++;
@@ -214,7 +211,7 @@ bool ImportHistory(History& hist, const wstring& path, int& added, wstring& erro
     all.push_back(std::move(it));
     added++;
   }
-  // newest unpinned items win when the import would exceed the limit
+
   std::stable_sort(all.begin(), all.end(), [](const Item& a, const Item& b) {
     if (a.pinned != b.pinned) return a.pinned;
     return a.ts > b.ts;
@@ -233,4 +230,4 @@ bool ImportHistory(History& hist, const wstring& path, int& added, wstring& erro
   return true;
 }
 
-}  // namespace cv
+}

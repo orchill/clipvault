@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.7.5
+- Nothing changes in how ClipVault works. The code was tidied: the large files were split into smaller ones and the comments were removed.
+
 ## 1.7.4
 - New setting, **Paste with a single click**: one click on an item pastes it, instead of a double-click. Off by default.
 

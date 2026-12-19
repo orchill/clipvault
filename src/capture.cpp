@@ -4,14 +4,12 @@
 
 namespace cv {
 
-static constexpr size_t kMaxTextChars = 4000000;   // reject absurd paste payloads
-static constexpr size_t kMaxBlobBytes = 8 << 20;   // RTF/HTML cap
+static constexpr size_t kMaxTextChars = 4000000;
+static constexpr size_t kMaxBlobBytes = 8 << 20;
 static constexpr size_t kMaxImageBytes = 256 << 20;
 
 static bool OpenClipboardRetry(HWND w) {
-  // OLE clipboard owners (Office, browsers, .NET) hold the clipboard open
-  // during SetClipboardData, and the update message reaches us while it is
-  // still open. Wait up to ~1s, then give up gracefully (never blocks long).
+
   for (int i = 0; i < 50; i++) {
     if (OpenClipboard(w)) return true;
     Sleep(i < 10 ? 5 : 20);
@@ -55,7 +53,7 @@ static wstring CopyGlobalText(HGLOBAL h) {
     return L"";
   }
   SIZE_T chars = sz / sizeof(wchar_t);
-  // clipboard text is not guaranteed NUL-terminated by all apps
+
   SIZE_T len = 0;
   while (len < chars && p[len]) len++;
   wstring out(p, len);
@@ -66,7 +64,7 @@ static wstring CopyGlobalText(HGLOBAL h) {
 
 static void ParsePngDims(const std::vector<u8>& png, int& w, int& h) {
   w = h = 0;
-  // 8-byte signature | 4-byte len | "IHDR" | width(4 BE) height(4 BE)
+
   if (png.size() >= 24 && png[12] == 'I' && png[13] == 'H' && png[14] == 'D' && png[15] == 'R') {
     w = (png[16] << 24) | (png[17] << 16) | (png[18] << 8) | png[19];
     h = (png[20] << 24) | (png[21] << 16) | (png[22] << 8) | png[23];
@@ -83,8 +81,6 @@ static size_t DibBitsOffset(const BITMAPINFOHEADER* h) {
   return off;
 }
 
-// Crude RTF -> text for preview/search when the source provides no plain text
-// (some apps put only RTF on the clipboard).
 wstring RtfToText(const std::vector<u8>& rtf) {
   static const char* const kSkipDest[] = {"fonttbl", "colortbl", "stylesheet", "info", "pict",
                                           "header", "footer", "listtable", "listoverridetable",
@@ -93,10 +89,10 @@ wstring RtfToText(const std::vector<u8>& rtf) {
   constexpr size_t kMaxOut = 8192;
   wstring out;
   int depth = 0;
-  int skipDepth = 0;       // > 0: skipping the destination group opened at this depth
-  bool groupStart = false; // just after '{': the next control word names the group
-  int ucSkip = 1;          // \ucN: fallback chars to drop after each \uN
-  int pendingSkip = 0;     // fallback chars still to drop
+  int skipDepth = 0;
+  bool groupStart = false;
+  int ucSkip = 1;
+  int pendingSkip = 0;
   auto emit = [&](wchar_t ch) {
     if (pendingSkip > 0) { pendingSkip--; return; }
     if (!skipDepth && out.size() < kMaxOut) out += ch;
@@ -117,7 +113,7 @@ wstring RtfToText(const std::vector<u8>& rtf) {
       continue;
     }
     if (c == '}') {
-      if (skipDepth && depth == skipDepth) skipDepth = 0;  // skipped group closed
+      if (skipDepth && depth == skipDepth) skipDepth = 0;
       if (depth > 0) depth--;
       groupStart = false;
       pendingSkip = 0;
@@ -128,16 +124,16 @@ wstring RtfToText(const std::vector<u8>& rtf) {
       u8 d = rtf[k + 1];
       bool wasGroupStart = groupStart;
       groupStart = false;
-      // control symbols: escaped literals and specials
+
       if (d == '\\' || d == '{' || d == '}') { emit((wchar_t)d); k++; continue; }
       if (d == '~') { emit(L'\xA0'); k++; continue; }
       if (d == '_') { emit(L'-'); k++; continue; }
-      if (d == '*') {  // {\* ...}: ignorable destination
+      if (d == '*') {
         if (wasGroupStart && !skipDepth) skipDepth = depth;
         k++;
         continue;
       }
-      if (d == '\'') {  // \'hh: code page byte (treated as Latin-1)
+      if (d == '\'') {
         if (k + 3 < n) {
           int hi = hex(rtf[k + 2]), lo = hex(rtf[k + 3]);
           if (hi >= 0 && lo >= 0) emit((wchar_t)((hi << 4) | lo));
@@ -145,9 +141,9 @@ wstring RtfToText(const std::vector<u8>& rtf) {
         k += 3;
         continue;
       }
-      if (d == '\r' || d == '\n') { emit(L'\n'); k++; continue; }  // \<newline> = \par
+      if (d == '\r' || d == '\n') { emit(L'\n'); k++; continue; }
       if (!((d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z'))) { k++; continue; }
-      // control word: letters, optional signed number, optional space delimiter
+
       size_t j = k + 1, ws = j;
       while (j < n && ((rtf[j] >= 'a' && rtf[j] <= 'z') || (rtf[j] >= 'A' && rtf[j] <= 'Z'))) j++;
       string word((const char*)&rtf[ws], j - ws);
@@ -177,14 +173,13 @@ wstring RtfToText(const std::vector<u8>& rtf) {
       continue;
     }
     groupStart = false;
-    if (c == '\r' || c == '\n') continue;  // raw line breaks are not content
+    if (c == '\r' || c == '\n') continue;
     if (c < 0x20) continue;
     emit((wchar_t)c);
   }
   return out;
 }
 
-// Crude HTML -> text for preview/search.
 static wstring HtmlToText(const std::vector<u8>& html) {
   wstring in = Utf8ToUtf16((const char*)html.data(), html.size());
   wstring out;
@@ -198,8 +193,6 @@ static wstring HtmlToText(const std::vector<u8>& html) {
   return out;
 }
 
-// Password managers mark what they copy as "do not record". Windows' own history
-// honours these markers, so ClipVault does too. The clipboard must be open.
 static bool MarkedPrivate() {
   static const UINT excl = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
   static const UINT ignore = RegisterClipboardFormatW(L"Clipboard Viewer Ignore");
@@ -227,7 +220,7 @@ CaptureResult CaptureClipboard() {
       !IsClipboardFormatAvailable(rtfFmt) && !IsClipboardFormatAvailable(htmlFmt) &&
       !IsClipboardFormatAvailable(CF_DIB) && !IsClipboardFormatAvailable(CF_DIBV5) &&
       !IsClipboardFormatAvailable(pngFmt) && !IsClipboardFormatAvailable(CF_HDROP))
-    return r;  // formats we don't understand -> skip silently
+    return r;
 
   if (!OpenClipboardRetry(nullptr)) return r;
   if (MarkedPrivate()) {
@@ -237,7 +230,6 @@ CaptureResult CaptureClipboard() {
 
   r.srcApp = GetSourceApp();
 
-  // --- always grab the plain text if present (used by every type) ---
   bool hasText = IsClipboardFormatAvailable(CF_UNICODETEXT);
   if (hasText) {
     HANDLE h = GetClipboardData(CF_UNICODETEXT);
@@ -249,14 +241,6 @@ CaptureResult CaptureClipboard() {
     return CaptureResult{};
   };
 
-  // --- priority: image > rtf > html > text > files ---
-  // A malformed/unreadable higher-priority format falls through to the next
-  // one instead of discarding the whole capture; nothing malformed is accepted.
-  //
-  // Exception: Office (Excel cells, Word/PowerPoint/OneNote text) puts a
-  // rendered picture next to real text + RTF. Text with RTF means the user
-  // copied text, so the picture is ignored. Browsers copying an image offer
-  // no RTF, so real image copies are unaffected.
   UINT dibFmt = IsClipboardFormatAvailable(CF_DIBV5) ? CF_DIBV5
                 : IsClipboardFormatAvailable(CF_DIB) ? CF_DIB : 0;
   bool hasPng = IsClipboardFormatAvailable(pngFmt);
@@ -269,7 +253,7 @@ CaptureResult CaptureClipboard() {
       if (CopyGlobal((HGLOBAL)GetClipboardData(pngFmt), png) && !png.empty()) {
         int pw = 0, ph = 0;
         ParsePngDims(png, pw, ph);
-        // zero dims = malformed payload; >64 MP = decompression bomb: try the DIB
+
         if (pw > 0 && ph > 0 && (long long)pw * ph <= 64'000'000) {
           r.pngBytes = std::move(png);
           r.contentSize = r.pngBytes.size();
@@ -287,13 +271,12 @@ CaptureResult CaptureClipboard() {
           long long bw = hdr->biWidth;
           long long bh = hdr->biHeight < 0 ? -(long long)hdr->biHeight : hdr->biHeight;
           bool dimsOk = hdr->biSize >= sizeof(BITMAPINFOHEADER) && hdr->biSize <= sz &&
-                        bw > 0 && bh > 0 && bw * bh <= 64'000'000 &&  // >64MP: refuse
+                        bw > 0 && bh > 0 && bw * bh <= 64'000'000 &&
                         hdr->biBitCount >= 1 && hdr->biBitCount <= 32 &&
                         (hdr->biCompression == BI_RGB || hdr->biCompression == BI_BITFIELDS);
           if (dimsOk) {
             size_t off = DibBitsOffset(hdr);
-            // Bounds proof before storing: the buffer must actually contain
-            // stride * height pixel bytes (64-bit math: w<=64M, bpp<=32).
+
             unsigned long long stride = (((unsigned long long)bw * hdr->biBitCount + 31) / 32) * 4;
             unsigned long long need = stride * (unsigned long long)bh;
             if (off < sz && need <= (unsigned long long)(sz - off)) {
@@ -319,7 +302,7 @@ CaptureResult CaptureClipboard() {
       CloseClipboard();
       return r;
     }
-    // both image formats unusable -> fall through to rtf/html/text/files
+
   }
 
   if (IsClipboardFormatAvailable(rtfFmt)) {
@@ -337,7 +320,7 @@ CaptureResult CaptureClipboard() {
         return r;
       }
     }
-    // unreadable/degenerate RTF -> fall back to HTML/text below
+
   }
 
   if (IsClipboardFormatAvailable(htmlFmt)) {
@@ -355,7 +338,7 @@ CaptureResult CaptureClipboard() {
         return r;
       }
     }
-    // unreadable/degenerate HTML -> fall back to plain text below
+
   }
 
   if (!r.text.empty()) {
@@ -381,9 +364,9 @@ CaptureResult CaptureClipboard() {
       if (totalChars > 200000) break;
       r.files.push_back(std::move(name));
     }
-    // NOTE: the HDROP belongs to the clipboard — do not free it (no DragFinish).
+
     if (r.files.empty()) return bail();
-    // preview text = newline-joined names (also the search text)
+
     for (auto& f : r.files) {
       r.text += f;
       r.text += L'\n';
@@ -396,7 +379,7 @@ CaptureResult CaptureClipboard() {
   }
 
   CloseClipboard();
-  return r;  // unknown combination
+  return r;
 }
 
-}  // namespace cv
+}

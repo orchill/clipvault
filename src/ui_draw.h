@@ -1,6 +1,3 @@
-// ui_draw.h — small GDI/GDI+ drawing helpers shared by the custom-painted windows
-// (settings, tutorial). Everything takes colors from the Theme; nothing here
-// hardcodes a color.
 #pragma once
 #include "theme.h"
 
@@ -43,7 +40,6 @@ inline void FillRR(Gdiplus::Graphics& gr, RECT r, int rad, COLORREF c) {
   gr.FillPath(&b, &p);
 }
 
-// Stroke drawn inside `r` so the outline never leaks past the control bounds.
 inline void StrokeRR(Gdiplus::Graphics& gr, RECT r, int rad, COLORREF c, int width) {
   float half = width / 2.0f;
   Gdiplus::GraphicsPath p;
@@ -69,8 +65,7 @@ inline int TextW(HDC dc, HFONT f, const std::wstring& s) {
   return sz.cx;
 }
 
-// Title-bar tint for a themed top-level window (Windows 11; harmlessly ignored before).
 void ApplyThemedFrame(HWND hwnd, const Theme& t);
 
-}  // namespace draw
-}  // namespace cv
+}
+}

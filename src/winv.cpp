@@ -7,15 +7,12 @@ namespace {
 HHOOK g_hook = nullptr;
 HWND g_wnd = nullptr;
 UINT g_msg = 0;
-bool g_swallowV = false;  // a Win+V press was swallowed; swallow its repeats and key-up too
+bool g_swallowV = false;
 
 constexpr ULONG_PTR kMagic = kWinVInjectedMarker;
 
 bool Down(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
 
-// Releasing the Win key opens the Start menu unless another key was pressed
-// while it was held. The swallowed V never reached the system, so press a
-// harmless unassigned key (0xE8) to count as "another key".
 void MaskStartMenu() {
   INPUT in[2]{};
   in[0].type = INPUT_KEYBOARD;
@@ -47,14 +44,14 @@ LRESULT CALLBACK LowLevelKeyProc(int code, WPARAM wp, LPARAM lp) {
   return CallNextHookEx(nullptr, code, wp, lp);
 }
 
-}  // namespace
+}
 
 WinVAction WinVDecide(DWORD vk, bool keyDown, bool keyUp, ULONG_PTR extraInfo, bool winHeld,
                       bool otherModifierHeld, bool& swallowing) {
-  if (vk != 'V' || extraInfo == kMagic) return WinVAction::Pass;  // not ours to touch
+  if (vk != 'V' || extraInfo == kMagic) return WinVAction::Pass;
   if (keyDown) {
-    if (swallowing) return WinVAction::Swallow;  // auto-repeat of the press we already took
-    if (winHeld && !otherModifierHeld) {         // plain Win+V only
+    if (swallowing) return WinVAction::Swallow;
+    if (winHeld && !otherModifierHeld) {
       swallowing = true;
       return WinVAction::SwallowAndOpen;
     }
@@ -82,8 +79,6 @@ void WinVHookRemove() {
 
 bool WinVHookActive() { return g_hook != nullptr; }
 
-// ---------------------------------------------------------------- Windows' clipboard history
-
 static const wchar_t* kValueName = L"EnableClipboardHistory";
 
 int ReadWindowsHistory(const wchar_t* subkey) {
@@ -95,7 +90,7 @@ int ReadWindowsHistory(const wchar_t* subkey) {
 
 bool WriteWindowsHistory(int value, const wchar_t* subkey) {
   HKEY k;
-  if (value < 0) {  // restore "absent"
+  if (value < 0) {
     if (RegOpenKeyExW(HKEY_CURRENT_USER, subkey, 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return true;
     LSTATUS r = RegDeleteValueW(k, kValueName);
     RegCloseKey(k);
@@ -116,21 +111,21 @@ wstring BuildBackupReg(int prev, const wchar_t* subkey) {
   s += L"]\r\n\"";
   s += kValueName;
   s += L"\"=";
-  if (prev < 0) s += L"-";  // "-" deletes the value, i.e. back to "absent"
+  if (prev < 0) s += L"-";
   else s += prev ? L"dword:00000001" : L"dword:00000000";
   s += L"\r\n";
   return s;
 }
 
 static bool WriteUtf16File(const wstring& path, const wstring& text) {
-  std::vector<u8> bytes = {0xFF, 0xFE};  // UTF-16LE byte order mark, what regedit writes
+  std::vector<u8> bytes = {0xFF, 0xFE};
   bytes.insert(bytes.end(), (const u8*)text.data(), (const u8*)(text.data() + text.size()));
   return WriteAllBytesAtomic(path, bytes.data(), bytes.size());
 }
 
 bool DisableWindowsHistory(const wstring& backupPath, int& prevOut, const wchar_t* subkey) {
   prevOut = ReadWindowsHistory(subkey);
-  // the backup comes first: if it cannot be saved, nothing is changed
+
   if (!WriteUtf16File(backupPath, BuildBackupReg(prevOut, subkey))) return false;
   return WriteWindowsHistory(0, subkey);
 }
@@ -141,4 +136,4 @@ bool RestoreWindowsHistory(int prev, const wstring& backupPath, const wchar_t* s
   return ok;
 }
 
-}  // namespace cv
+}

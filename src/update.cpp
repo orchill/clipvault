@@ -13,7 +13,7 @@ namespace {
 
 constexpr wchar_t kHost[] = L"github.com";
 constexpr wchar_t kRepoPath[] = L"/orchill/clipvault/releases";
-constexpr size_t kMaxSetupBytes = 64u << 20;  // the installer is about 2 MB
+constexpr size_t kMaxSetupBytes = 64u << 20;
 constexpr size_t kMaxSumsBytes = 16u << 10;
 
 std::atomic<bool> g_busy{false};
@@ -35,8 +35,6 @@ struct Session {
   bool ok() const { return ses && con; }
 };
 
-// GET `path` on github.com over HTTPS. With followRedirects=false the answer is the
-// redirect itself and its Location header lands in `location`.
 bool Get(Session& s, const wstring& path, bool followRedirects, size_t maxBytes,
          std::vector<u8>& body, DWORD& status, wstring& location) {
   body.clear();
@@ -146,9 +144,7 @@ void DownloadThread(HWND notify, UINT msg, wstring version) {
   if (!PostMessageW(notify, msg, 0, (LPARAM)r)) delete r;
 }
 
-}  // namespace
-
-// ---------------------------------------------------------------- public
+}
 
 bool UpdateCheckStart(HWND notify, UINT checkedMsg) {
   if (g_busy.exchange(true)) return false;
@@ -172,7 +168,7 @@ void UpdateDownloadStart(HWND notify, UINT readyMsg, const wstring& version) {
 
 void UpdateCleanup() {
   wstring dir = Pending(L"");
-  dir.pop_back();  // drop the trailing backslash
+  dir.pop_back();
   WIN32_FIND_DATAW fd;
   HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
   if (h == INVALID_HANDLE_VALUE) return;
@@ -191,8 +187,6 @@ bool RunningFromInstaller() {
   dir.resize(dir.find_last_of(L'\\') == wstring::npos ? 0 : dir.find_last_of(L'\\'));
   return FileExistsW(dir + L"\\unins000.exe");
 }
-
-// ---------------------------------------------------------------- pure helpers
 
 bool ParseVersionTag(const wstring& tag, int out[3]) {
   if (tag.size() < 6 || tag.size() > 16 || tag[0] != L'v') return false;
@@ -279,4 +273,4 @@ std::string Sha256Hex(const void* data, size_t len) {
   return out;
 }
 
-}  // namespace cv
+}

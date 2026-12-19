@@ -1,9 +1,8 @@
-// settings_window.h — settings dialog window (native controls, dark themed).
 #pragma once
 
 namespace cv {
 
-void OpenSettingsWindow();     // creates/activates the settings window
-void SettingsWindowRefresh();  // re-read settings, fonts and theme (after a commit elsewhere)
+void OpenSettingsWindow();
+void SettingsWindowRefresh();
 
-}  // namespace cv
+}

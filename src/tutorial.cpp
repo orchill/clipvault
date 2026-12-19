@@ -1,8 +1,3 @@
-// tutorial.cpp — a short, plain first-run intro: four steps, text only, skippable.
-//
-// Shown once on the first launch and replayable from Settings. Every page has a
-// visible Skip button; Esc and the window's close button also skip. Keyboard:
-// Enter / Right = next, Left = back, Esc = skip, Tab moves between the buttons.
 #include "tutorial.h"
 #include "app.h"
 #include "ui_draw.h"
@@ -28,12 +23,12 @@ constexpr int kPages = 4;
 enum Btn { B_NONE = 0, B_SKIP, B_BACK, B_NEXT };
 
 struct State {
-  bool news = false;  // "What's new" note instead of the walkthrough
+  bool news = false;
   HWND hwnd = nullptr;
   int page = 0;
   int hover = B_NONE;
   int focus = B_NEXT;
-  bool kbd = false;  // focus ring only after keyboard use
+  bool kbd = false;
   RECT rSkip{}, rBack{}, rNext{}, rCard{};
 };
 State g;
@@ -43,7 +38,6 @@ int S(int dip) { return U().S(dip); }
 
 int TW(HDC dc, HFONT f, const std::wstring& s) { return TextW(dc, f, s); }
 
-// Four short steps: a small label, one or two plain sentences.
 int Pages() { return g.news ? 1 : kPages; }
 int ClientH() { return g.news ? kNewsClientH : kClientH; }
 
@@ -75,8 +69,6 @@ std::wstring Body(int page) {
       return L"Enter pastes the selected item, Shift+Enter without formatting. Ctrl+P pins it. Esc closes the list.";
   }
 }
-
-// ---------------------------------------------------------------- layout + painting
 
 void Layout() {
   HDC dc = GetDC(g.hwnd);
@@ -130,7 +122,7 @@ void Paint(HWND hwnd) {
     Txt(dc, u.hUi, t.textDim, body, Body(g.page), DT_LEFT | DT_TOP | DT_WORDBREAK);
 
     if (!g.news) {
-      // thin segmented progress bar, filled up to the current step
+
       int segGap = S(6), barH = S(4);
       int barL = m, barR = g.rSkip.left - S(20);
       int segW = (barR - barL - segGap * (kPages - 1)) / kPages;
@@ -151,8 +143,6 @@ void Paint(HWND hwnd) {
   DeleteDC(dc);
   EndPaint(hwnd, &ps);
 }
-
-// ---------------------------------------------------------------- behavior
 
 void Redraw() {
   if (g.hwnd) InvalidateRect(g.hwnd, nullptr, FALSE);
@@ -282,7 +272,7 @@ LRESULT CALLBACK TutorialProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
   return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-}  // namespace
+}
 
 static void Open(bool news) {
   if (g.hwnd) {
@@ -318,4 +308,4 @@ static void Open(bool news) {
 void ShowTutorial() { Open(false); }
 void ShowWhatsNew() { Open(true); }
 
-}  // namespace cv
+}

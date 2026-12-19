@@ -45,16 +45,16 @@ int History::Add(Item&& it) {
   Settings& s = Settings::I();
   Item* ex = FindHash(it.hash);
   if (ex && s.dupMode != (int)DupMode::Allow) {
-    // `it` is dropped here; its thumbnail (if any) is freed by ThumbPtr
-    if (it.forgetAt && !ex->pinned) ex->forgetAt = it.forgetAt;  // re-copied secret: restart its minute
+
+    if (it.forgetAt && !ex->pinned) ex->forgetAt = it.forgetAt;
     if (s.dupMode == (int)DupMode::KeepPos) {
-      // keep the existing timestamp so the entry keeps its position on reload
+
     } else {
       ex->ts = it.ts;
       ex->size = it.size ? it.size : ex->size;
     }
     if (s.dupMode == (int)DupMode::MoveTop && !ex->pinned) {
-      // move to newest unpinned position (front of the unpinned section)
+
       size_t idx = (size_t)(ex - items_.data());
       if (idx != pinnedCount_) {
         Item moved = std::move(*ex);
@@ -65,20 +65,14 @@ int History::Add(Item&& it) {
     return 0;
   }
 
-  // Insert first, evict after: in "allow duplicates" mode the evicted item
-  // may share its content-addressed blob with the new one, and the GC must
-  // see the new reference or it would delete a file that is still in use.
   items_.insert(items_.begin() + pinnedCount_, std::move(it));
 
-  // History full: remove the OLDEST UNPINNED item(s), never pinned ones.
-  // The new item sits at the front of the unpinned section, so it is never
-  // the victim (maxItems >= 5).
   while (UnpinnedCount() > (size_t)s.maxItems && UnpinnedCount() > 1) {
-    size_t victim = items_.size() - 1;  // back of unpinned section = oldest
+    size_t victim = items_.size() - 1;
     string blobFile = items_[victim].blobFile;
     string imgFile = items_[victim].imgFile;
     items_.pop_back();
-    DeleteBlobsIfUnreferenced(blobFile, imgFile);  // after removal: refs are honest
+    DeleteBlobsIfUnreferenced(blobFile, imgFile);
   }
   return 1;
 }
@@ -88,7 +82,7 @@ void History::UnlinkAt(size_t idx) {
   string imgFile = items_[idx].imgFile;
   if (idx < pinnedCount_) pinnedCount_--;
   items_.erase(items_.begin() + idx);
-  DeleteBlobsIfUnreferenced(blobFile, imgFile);  // after removal: refs are honest
+  DeleteBlobsIfUnreferenced(blobFile, imgFile);
 }
 
 bool History::Remove(i64 id) {
@@ -108,12 +102,12 @@ bool History::SetPinned(i64 id, bool pin) {
       Item moved = std::move(items_[k]);
       items_.erase(items_.begin() + k);
       if (pin) {
-        // front of pinned section, newest pin first
+
         items_.insert(items_.begin(), std::move(moved));
         pinnedCount_++;
       } else {
-        pinnedCount_--;  // the item leaves the pinned section
-        items_.insert(items_.begin() + pinnedCount_, std::move(moved));  // top of unpinned
+        pinnedCount_--;
+        items_.insert(items_.begin() + pinnedCount_, std::move(moved));
       }
       return true;
     }
@@ -122,8 +116,7 @@ bool History::SetPinned(i64 id, bool pin) {
 }
 
 void History::ClearUnpinned() {
-  // collect affected blob names first; GC only after the items are gone so
-  // reference counts are honest (blobs are shared between duplicate items)
+
   std::vector<string> names;
   for (size_t k = items_.size(); k-- > pinnedCount_;) {
     names.push_back(items_[k].blobFile);
@@ -166,13 +159,12 @@ void History::EnforceImageBudget(u64 maxBytes) {
 }
 
 void History::DeleteBlobsIfUnreferenced(const string& blobFile, const string& imgFile) {
-  // callers must have removed the owning item already; zero remaining
-  // references means the content-addressed blob is safe to delete
+
   GcUnreferenced({blobFile, imgFile});
 }
 
 void History::GcUnreferenced(const std::vector<string>& names) {
-  // dedup first: several removed items may have shared one blob file
+
   std::vector<string> uniq = names;
   std::sort(uniq.begin(), uniq.end());
   uniq.erase(std::unique(uniq.begin(), uniq.end()), uniq.end());
@@ -206,7 +198,7 @@ void History::SweepOrphanBlobs() {
 void History::BuildView(const wstring& searchLower, int filter, std::vector<Item*>& out) {
   out.clear();
   std::vector<wstring> tokens = SplitSearchTokens(searchLower);
-  // exact matches first; only when there are none, allow one typo per word
+
   for (int pass = 0; pass < 2; pass++) {
     bool fuzzy = pass == 1;
     if (fuzzy && (tokens.empty() || !out.empty())) break;
@@ -227,11 +219,11 @@ void History::AdoptLoaded(std::vector<Item>&& loaded) {
   items_ = std::move(loaded);
   pinnedCount_ = 0;
   while (pinnedCount_ < items_.size() && items_[pinnedCount_].pinned) pinnedCount_++;
-  // normalize: pinned (ts desc) then unpinned (ts desc)
+
   std::stable_sort(items_.begin(), items_.begin() + pinnedCount_,
                    [](const Item& a, const Item& b) { return a.ts > b.ts; });
   std::stable_sort(items_.begin() + pinnedCount_, items_.end(),
                    [](const Item& a, const Item& b) { return a.ts > b.ts; });
 }
 
-}  // namespace cv
+}

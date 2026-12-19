@@ -1,23 +1,19 @@
-// imaging.h — background image processing (encode to disk + thumbnail generation).
 #pragma once
 #include "history.h"
 
 namespace cv {
 
-// One queued image job. The UI thread fills `item` + raw payload; the worker
-// encodes/commits `imgFile`, computes `hash`, and hands a finished Item back.
 struct ImageJob {
-  Item item;                 // partially filled (ts, srcApp); worker completes it
-  std::vector<u8> pngBytes;  // PNG clipboard format (takes precedence)
+  Item item;
+  std::vector<u8> pngBytes;
   std::vector<u8> dibHeader;
   std::vector<u8> dibBits;
   bool dibHasAlpha = false;
-  bool thumbOnly = false;    // regenerate a thumbnail from item.imgFile (restart path)
+  bool thumbOnly = false;
 };
 
-// Result posted to the UI thread as WM_APP+lParam (heap pointer; UI frees).
 struct ImageResult {
-  Item item;      // complete; imgFile/hash/size filled; thumb set (may be null)
+  Item item;
   bool thumbOnly = false;
 };
 
@@ -25,15 +21,11 @@ void ImagingStart(HWND notifyWnd, UINT msg);
 void ImagingStop();
 void ImagingPost(std::shared_ptr<ImageJob> job);
 
-// Converts a raw clipboard DIB to 32bpp top-down BGRA (alpha fixed to opaque when absent).
 bool DibToBgra(const std::vector<u8>& header, const std::vector<u8>& bits, bool alphaHint,
                std::vector<u8>& bgra, int& w, int& h);
 
-// Content hash of decoded 32bpp BGRA pixels. Every capture path (PNG or DIB)
-// hashes images this way so the same picture always dedups to one entry.
 u64 PixelHash(const void* bgra, int w, int h, int stride);
 
-// Encoder CLSID lookup (PNG/JPEG).
 bool GetEncoderClsid(const wchar_t* mime, CLSID* out);
 
-}  // namespace cv
+}

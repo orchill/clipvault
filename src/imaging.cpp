@@ -21,9 +21,6 @@ std::condition_variable g_cv;
 std::deque<std::shared_ptr<ImageJob>> g_queue;
 bool g_quit = false;
 
-// ---- DIB -> BGRA -----------------------------------------------------------
-
-// Scales any bitmap into a square thumbnail (letterboxed); caller owns result.
 void* MakeThumbFromBitmap(Gdiplus::Bitmap* src, int boxPx) {
   if (!src || src->GetLastStatus() != Gdiplus::Ok) return nullptr;
   int w = (int)src->GetWidth(), h = (int)src->GetHeight();
@@ -43,8 +40,6 @@ void* MakeThumbFromBitmap(Gdiplus::Bitmap* src, int boxPx) {
   return t;
 }
 
-// Fills alpha with 0xFF when every alpha byte is zero. Some apps (e.g. Office)
-// put uninitialized/all-zero alpha on the clipboard while the image is opaque.
 void FixAlpha(std::vector<u8>& bgra, bool hasAlphaHint) {
   if (!hasAlphaHint) {
     for (size_t k = 3; k < bgra.size(); k += 4) bgra[k] = 0xFF;
@@ -59,9 +54,6 @@ void FixAlpha(std::vector<u8>& bgra, bool hasAlphaHint) {
   }
 }
 
-// Content-addressed images may already be stored (from either capture path, in
-// either format). Reuse that file instead of writing a second one: replacing or
-// deleting it would pull the blob out from under the existing item.
 bool FindStoredImage(Item& it) {
   string hex = HashToHex(it.hash);
   for (const char* ext : {".png", ".jpg"}) {
@@ -84,7 +76,7 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
   wstring base;
 
   if (job->thumbOnly) {
-    // restart path: rebuild only the thumbnail from the stored blob
+
     wstring path = BlobDir() + L"\\" + Utf8ToUtf16(it.imgFile);
     Gdiplus::Bitmap decoded(path.c_str());
     if (decoded.GetLastStatus() == Gdiplus::Ok && (long long)decoded.GetWidth() * decoded.GetHeight() <= 64'000'000)
@@ -92,15 +84,13 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
     ImageResult* res = new ImageResult();
     res->thumbOnly = true;
     res->item = std::move(job->item);
-    if (!PostMessageW(g_notify, g_msg, 0, (LPARAM)res)) delete res;  // window gone: do not leak
+    if (!PostMessageW(g_notify, g_msg, 0, (LPARAM)res)) delete res;
     return;
   }
 
   if (!job->pngBytes.empty()) {
-    // "PNG" clipboard format: the bytes are already encoded. Decode them from
-    // memory to get the pixel hash and thumbnail, then write them once under
-    // their final name (no temporary file, no rename).
-    it.hash = Fnv64(job->pngBytes.data(), job->pngBytes.size());  // fallback: undecodable
+
+    it.hash = Fnv64(job->pngBytes.data(), job->pngBytes.size());
     bool tooBig = false;
     HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, job->pngBytes.size());
     IStream* stream = nullptr;
@@ -109,7 +99,7 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
         memcpy(p, job->pngBytes.data(), job->pngBytes.size());
         GlobalUnlock(mem);
       }
-      if (FAILED(CreateStreamOnHGlobal(mem, TRUE, &stream))) {  // TRUE: stream frees mem
+      if (FAILED(CreateStreamOnHGlobal(mem, TRUE, &stream))) {
         GlobalFree(mem);
         stream = nullptr;
       }
@@ -123,7 +113,7 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
         it.imgH = h;
         Gdiplus::BitmapData bd;
         Gdiplus::Rect rc(0, 0, w, h);
-        // same pixel cap as DIB captures: never expand a decompression bomb
+
         if ((long long)w * h > 64'000'000) tooBig = true;
         else if (w > 0 && h > 0 &&
             decoded.LockBits(&rc, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &bd) ==
@@ -133,10 +123,10 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
         }
         if (!tooBig) it.thumb.reset(MakeThumbFromBitmap(&decoded, 96));
       }
-    }  // `decoded` is destroyed before the stream is released
+    }
     if (stream) stream->Release();
     if (tooBig) return;
-    if (!FindStoredImage(it)) {  // same pixels already on disk: share that file
+    if (!FindStoredImage(it)) {
       string name = HashToHex(it.hash) + ".png";
       if (!WriteAllBytesAtomic(BlobDir() + L"\\" + Utf8ToUtf16(name), job->pngBytes.data(),
                                job->pngBytes.size()))
@@ -149,22 +139,22 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
     if (!DibToBgra(job->dibHeader, job->dibBits, job->dibHasAlpha, bgra, w, h)) return;
     it.imgW = w;
     it.imgH = h;
-    // stable content hash (independent of chosen container format)
+
     it.hash = PixelHash(bgra.data(), w, h, w * 4);
     base = BlobDir() + L"\\" + Utf8ToUtf16(HashToHex(it.hash));
 
     Gdiplus::Bitmap wrapped(w, h, w * 4, PixelFormat32bppARGB, bgra.data());
-    // encoder ids never change: look them up once (this only runs on the worker thread)
+
     static CLSID pngClsid, jpgClsid;
     static const bool havePng = GetEncoderClsid(L"image/png", &pngClsid);
     static const bool haveJpg = GetEncoderClsid(L"image/jpeg", &jpgClsid);
 
-    bool saved = FindStoredImage(it);  // never overwrite or delete a shared blob
+    bool saved = FindStoredImage(it);
     if (!saved && havePng) {
       Gdiplus::Status st = wrapped.Save((base + L".png").c_str(), &pngClsid, nullptr);
       if (st == Gdiplus::Ok) {
         u64 sz = FileSizeW(base + L".png");
-        // Disk economy: huge opaque screenshots compress far better as JPEG.
+
         if (haveJpg && sz > (2 << 20) && !job->dibHasAlpha) {
           Gdiplus::EncoderParameters ep;
           ep.Count = 1;
@@ -196,7 +186,7 @@ void ProcessJob(std::shared_ptr<ImageJob> job) {
 
   ImageResult* res = new ImageResult();
   res->item = std::move(job->item);
-  if (!PostMessageW(g_notify, g_msg, 0, (LPARAM)res)) delete res;  // window gone: do not leak
+  if (!PostMessageW(g_notify, g_msg, 0, (LPARAM)res)) delete res;
 }
 
 void WorkerLoop() {
@@ -213,7 +203,7 @@ void WorkerLoop() {
   }
 }
 
-}  // namespace
+}
 
 void ImagingStart(HWND notifyWnd, UINT msg) {
   g_notify = notifyWnd;
@@ -237,11 +227,7 @@ void ImagingPost(std::shared_ptr<ImageJob> job) {
   {
     std::lock_guard<std::mutex> lk(g_mx);
     if (g_queue.size() > 4) {
-      // Bounded queue. Prefer dropping a regenerable thumbnail job (it is
-      // re-queued the next time the popup opens); only when the queue holds
-      // nothing regenerable, drop the oldest capture. A dropped capture is
-      // reported via OutputDebugString — the most recent capture always survives and the queue
-      // never grows unbounded.
+
       size_t drop = g_queue.size();
       for (size_t k = 0; k < g_queue.size(); k++) {
         if (g_queue[k]->thumbOnly) { drop = k; break; }
@@ -258,8 +244,6 @@ void ImagingPost(std::shared_ptr<ImageJob> job) {
   g_cv.notify_one();
 }
 
-// ---- shared helpers --------------------------------------------------------
-
 bool DibToBgra(const std::vector<u8>& header, const std::vector<u8>& bits, bool alphaHint,
                std::vector<u8>& bgra, int& w, int& h) {
   w = h = 0;
@@ -267,14 +251,11 @@ bool DibToBgra(const std::vector<u8>& header, const std::vector<u8>& bits, bool 
   const BITMAPINFOHEADER* bi = (const BITMAPINFOHEADER*)header.data();
   if (bi->biBitCount != 1 && bi->biBitCount != 4 && bi->biBitCount != 8 &&
       bi->biBitCount != 16 && bi->biBitCount != 24 && bi->biBitCount != 32)
-    return false;  // impossible depth: reject before trusting it in arithmetic
+    return false;
   w = bi->biWidth;
   h = bi->biHeight < 0 ? -bi->biHeight : bi->biHeight;
   if (w <= 0 || h <= 0 || (long long)w * h > 64'000'000) return false;
 
-  // Bounds guarantee: prove the input buffer holds every pixel row before any
-  // copy below reads it. Truncated/malformed DIBs are rejected here instead of
-  // read past the end of the vector. (64-bit size_t: w<=64M, bpp<=32 -> no overflow)
   size_t stride = ((size_t)w * bi->biBitCount + 31) / 32 * 4;
   unsigned long long need = (unsigned long long)stride * (unsigned long long)h;
   if (bits.size() < need) return false;
@@ -299,14 +280,13 @@ bool DibToBgra(const std::vector<u8>& header, const std::vector<u8>& bits, bool 
     return true;
   }
 
-  // exotic depth (1/4/8/16 bpp): normalize through GDI
   std::vector<u8> full = header;
   full.insert(full.end(), bits.begin(), bits.end());
   void* sectionBits = nullptr;
   HBITMAP hsrc = CreateDIBSection(nullptr, (const BITMAPINFO*)full.data(), DIB_RGB_COLORS,
                                   &sectionBits, nullptr, 0);
   if (!hsrc || !sectionBits) return false;
-  // copy the source rows bottom-up as stored
+
   {
     size_t copyRows = h;
     for (int row = 0; row < (int)copyRows; row++) {
@@ -346,7 +326,7 @@ bool DibToBgra(const std::vector<u8>& header, const std::vector<u8>& bits, bool 
 }
 
 u64 PixelHash(const void* bgra, int w, int h, int stride) {
-  // row-wise so a padded/negative GDI+ stride hashes like a packed buffer
+
   u64 hash = 0xcbf29ce484222325ULL;
   const u8* base = (const u8*)bgra;
   for (int row = 0; row < h; row++)
@@ -370,4 +350,4 @@ bool GetEncoderClsid(const wchar_t* mime, CLSID* out) {
   return false;
 }
 
-}  // namespace cv
+}

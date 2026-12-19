@@ -1,5 +1,3 @@
-// util.h — shared helpers: text conversion, hashing, JSON, file IO.
-// ClipVault is in the public domain / MIT — see README.
 #pragma once
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -24,7 +22,6 @@ using u32 = uint32_t;
 using u64 = uint64_t;
 using i64 = int64_t;
 
-// ---------- text ----------
 wstring Utf8ToUtf16(const char* s, size_t len);
 inline wstring Utf8ToUtf16(const string& s) { return Utf8ToUtf16(s.data(), s.size()); }
 string Utf16ToUtf8(const wchar_t* s, size_t len);
@@ -32,14 +29,12 @@ inline string Utf16ToUtf8(const wstring& s) { return Utf16ToUtf8(s.data(), s.siz
 
 wstring ToLowerW(const wstring& s);
 
-// ---------- hashing (FNV-1a 64) ----------
 u64 Fnv64(const void* data, size_t len);
-// streaming form: Fnv64Continue(Fnv64(a), b) == Fnv64(a + b)
+
 u64 Fnv64Continue(u64 h, const void* data, size_t len);
 inline u64 Fnv64Combine(u64 h, u64 v) { h ^= (u64)v; h *= 0x100000001b3ULL; return h; }
 string HashToHex(u64 h);
 
-// ---------- misc ----------
 u64 NowMs();
 wstring FormatBytes(u64 b);
 wstring RelativeTime(u64 tsMs);
@@ -50,10 +45,9 @@ bool ReadAllBytes(const wstring& path, std::vector<u8>& out);
 bool WriteAllBytesAtomic(const wstring& path, const void* data, size_t len);
 bool DeleteFileQuiet(const wstring& path);
 wstring ExePath();
-wstring DataDir();     // %LOCALAPPDATA%\ClipVault (created on demand)
-wstring BlobDir();     // DataDir()\blobs
+wstring DataDir();
+wstring BlobDir();
 
-// ---------- minimal JSON (DOM) ----------
 class Json {
  public:
   enum T { NUL, BOOLV, INT, DBL, STR, ARR, OBJ };
@@ -78,7 +72,7 @@ class Json {
       if (wcscmp(kv.first.c_str(), k) == 0) return &kv.second;
     return nullptr;
   }
-  // value-based accessors (call on the value node)
+
   i64 asInt(i64 def) const {
     if (t == INT) return i;
     if (t == DBL) return (i64)d;
@@ -86,7 +80,7 @@ class Json {
   }
   bool asBool(bool def) const { return t == BOOLV ? b : def; }
   wstring asStr(const wchar_t* def) const { return t == STR ? s : wstring(def); }
-  // key-based accessors (call on the object node; missing key -> default)
+
   i64 asInt(const wchar_t* key, i64 def) const {
     const Json* v = get(key);
     return v ? v->asInt(def) : def;
@@ -105,4 +99,4 @@ class Json {
   static bool parse(const char* data, size_t len, Json& out);
 };
 
-}  // namespace cv
+}

@@ -17,6 +17,8 @@ endif()
 add_executable(ClipVault WIN32
   src/main.cpp
   src/app.cpp
+  src/app_clipboard.cpp
+  src/app_update.cpp
   src/capture.cpp
   src/restore.cpp
   src/sensitive.cpp
@@ -27,9 +29,13 @@ add_executable(ClipVault WIN32
   src/theme.cpp
   src/util.cpp
   src/popup.cpp
+  src/popup_mouse.cpp
   src/popup_paint.cpp
   src/popup_preview.cpp
   src/settings_window.cpp
+  src/settings_layout.cpp
+  src/settings_paint.cpp
+  src/settings_actions.cpp
   src/tutorial.cpp
   src/appicon.cpp
   src/backup.cpp

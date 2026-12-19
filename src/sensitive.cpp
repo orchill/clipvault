@@ -23,10 +23,10 @@ bool LuhnOk(const std::string& digits) {
 
 bool StartsWith(const wstring& s, const wchar_t* p) { return s.compare(0, wcslen(p), p) == 0; }
 
-}  // namespace
+}
 
 bool LooksSensitive(const wstring& in, bool includeGenericTokens) {
-  // trim whitespace around the copy
+
   size_t a = in.find_first_not_of(L" \t\r\n"), b = in.find_last_not_of(L" \t\r\n");
   if (a == wstring::npos) return false;
   wstring t = in.substr(a, b - a + 1);
@@ -34,7 +34,6 @@ bool LooksSensitive(const wstring& in, bool includeGenericTokens) {
 
   if (t.find(L"PRIVATE KEY-----") != wstring::npos && StartsWith(t, L"-----BEGIN")) return true;
 
-  // payment card: 13-19 digits, optionally grouped by spaces or dashes, Luhn-valid
   {
     std::string digits;
     bool ok = true;
@@ -45,17 +44,14 @@ bool LooksSensitive(const wstring& in, bool includeGenericTokens) {
     if (ok && digits.size() >= 13 && digits.size() <= 19 && LuhnOk(digits)) return true;
   }
 
-  // access keys and tokens: one unbroken word
   if (t.size() > 200 || t.find_first_of(L" \t\r\n") != wstring::npos) return false;
   static const wchar_t* const kPrefixes[] = {L"sk-",  L"ghp_", L"gho_", L"ghs_", L"github_pat_",
                                              L"xoxb-", L"xoxp-", L"AKIA", L"AIza"};
   for (const wchar_t* p : kPrefixes)
     if (StartsWith(t, p) && t.size() >= 20) return true;
-  // JWT: three dot-separated parts starting with the base64 of {"
+
   if (StartsWith(t, L"eyJ") && std::count(t.begin(), t.end(), L'.') == 2) return true;
 
-  // generic secret: long, mixed upper/lower/digit, only token characters.
-  // All-hex strings (git hashes, checksums) are deliberately left alone.
   if (!includeGenericTokens || t.size() < 24) return false;
   bool up = false, low = false, dig = false, hexOnly = true;
   for (wchar_t c : t) {
@@ -69,4 +65,4 @@ bool LooksSensitive(const wstring& in, bool includeGenericTokens) {
   return up && low && dig && !hexOnly;
 }
 
-}  // namespace cv
+}

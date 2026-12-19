@@ -1,4 +1,3 @@
-// popup_preview.cpp — the large hover preview shown next to the popup.
 #include "popup_internal.h"
 
 #include <dwmapi.h>
@@ -8,12 +7,10 @@ namespace popup {
 
 namespace {
 
-// ---------------- large image hover preview ----------------
-
-HWND g_hwndPreview = nullptr;                 // borderless topmost preview window
-std::unique_ptr<Gdiplus::Bitmap> g_previewBmp;  // decoded full image, only while shown
-wstring g_previewText;                        // full text of a long item, only while shown
-int g_previewRow = -1;                        // view index being previewed / pending
+HWND g_hwndPreview = nullptr;
+std::unique_ptr<Gdiplus::Bitmap> g_previewBmp;
+wstring g_previewText;
+int g_previewRow = -1;
 
 LRESULT CALLBACK PreviewProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
   switch (msg) {
@@ -43,7 +40,7 @@ LRESULT CALLBACK PreviewProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         if (iw && ih) {
           int bw = rc.right - 2, bh = rc.bottom - 2;
           double scale = ((double)bw / iw < (double)bh / ih) ? (double)bw / iw : (double)bh / ih;
-          if (scale > 2.0) scale = 2.0;  // small images: don't upscale into a blur
+          if (scale > 2.0) scale = 2.0;
           int dw = (int)(iw * scale), dh = (int)(ih * scale);
           Gdiplus::Rect dst((rc.right - dw) / 2, (rc.bottom - dh) / 2, dw, dh);
           g.DrawImage(g_previewBmp.get(), dst, 0, 0, (int)iw, (int)ih, Gdiplus::UnitPixel);
@@ -61,7 +58,7 @@ LRESULT CALLBACK PreviewProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
   }
 }
 
-}  // namespace
+}
 
 void HidePreview() {
   App& a = A();
@@ -83,7 +80,7 @@ static void ShowPreview(PopupState& s, Item* it, int row) {
     wstring path = BlobDir() + L"\\" + Utf8ToUtf16(it->imgFile);
     src.reset(new Gdiplus::Bitmap(path.c_str()));
     if (src->GetLastStatus() != Gdiplus::Ok || (unsigned long long)src->GetWidth() * src->GetHeight() > 64000000ull)
-      return;  // unreadable, or larger than a capture can be: never decode it
+      return;
   }
 
   if (!g_hwndPreview) {
@@ -94,8 +91,7 @@ static void ShowPreview(PopupState& s, Item* it, int row) {
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.lpszClassName = L"ClipVaultPreview";
     RegisterClassExW(&wc);
-    // LAYERED + TRANSPARENT: mouse input passes through, so the popup beneath
-    // keeps working even when a large preview overlaps it
+
     g_hwndPreview = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
         L"ClipVaultPreview", L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
@@ -110,8 +106,6 @@ static void ShowPreview(PopupState& s, Item* it, int row) {
   UINT iw = isText ? 1 : src->GetWidth(), ih = isText ? 1 : src->GetHeight();
   if (!iw || !ih) return;
 
-  // size: proportional to the monitor work area so full-desktop captures show
-  // large, clamped so nothing leaves the screen; small images upscale max 2x
   RECT pr;
   GetWindowRect(a.hwndMain, &pr);
   HMONITOR mon = MonitorFromWindow(a.hwndMain, MONITOR_DEFAULTTONEAREST);
@@ -126,7 +120,7 @@ static void ShowPreview(PopupState& s, Item* it, int row) {
   int w = (int)(iw * scale), h = (int)(ih * scale);
   wstring text;
   if (isText) {
-    // first ~4000 characters, wrapped to a readable width, as tall as it needs (within the screen)
+
     text = it->text.substr(0, 4000);
     for (size_t k = 0; k < text.size(); k++)
       if (text[k] == L'\r') text.erase(k--, 1);
@@ -142,8 +136,6 @@ static void ShowPreview(PopupState& s, Item* it, int row) {
     if (h > maxH) h = maxH;
   }
 
-  // position: beside the popup when it fits, otherwise centered over the work
-  // area (the preview is click-through, so the popup keeps working beneath it)
   int x;
   if (pr.right + u.S(10) + w <= mi.rcWork.right)
     x = pr.right + u.S(10);
@@ -173,7 +165,7 @@ void UpdatePreviewIntent(HWND hwnd, int row) {
     if (it.type == ItemType::Image) {
       eligible = !it.imgFile.empty();
     } else if (it.type != ItemType::Files) {
-      // text that does not fit on the row's single line (and is not hidden as a secret)
+
       isText = eligible = !RowIsHidden(it) && (it.text.size() > 90 || it.text.find(L'\n') != wstring::npos);
     }
   }
@@ -181,7 +173,7 @@ void UpdatePreviewIntent(HWND hwnd, int row) {
     if (g_previewRow != -1) HidePreview();
     return;
   }
-  if (row == g_previewRow) return;  // already pending or showing for this row
+  if (row == g_previewRow) return;
   HidePreview();
   g_previewRow = row;
   SetTimer(hwnd, TIMER_PREVIEW, isText ? 900 : 1500, nullptr);
@@ -195,7 +187,6 @@ void PreviewTimerFired(HWND hwnd) {
   ShowPreview(s, it, g_previewRow);
 }
 
-// Tab: show or hide the preview of the selected row right away
 void TogglePreviewForSelection(HWND hwnd) {
   PopupState& s = *S();
   if (g_previewRow >= 0) { HidePreview(); return; }
@@ -206,5 +197,5 @@ void TogglePreviewForSelection(HWND hwnd) {
   PreviewTimerFired(hwnd);
 }
 
-}  // namespace popup
-}  // namespace cv
+}
+}

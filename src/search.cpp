@@ -19,14 +19,14 @@ std::vector<wstring> SplitSearchTokens(const wstring& lower) {
 bool ApproxContains(const wstring& text, const wstring& p, int k) {
   if (p.empty()) return true;
   if (k <= 0) return text.find(p) != wstring::npos;
-  // Sellers' approximate substring search: column[i] = fewest edits to match p[0..i) ending here.
+
   const size_t m = p.size();
-  const size_t n = text.size() < 2000 ? text.size() : 2000;  // previews only; keeps typing snappy
+  const size_t n = text.size() < 2000 ? text.size() : 2000;
   std::vector<int> col(m + 1);
   for (size_t i = 0; i <= m; i++) col[i] = (int)i;
   if (col[m] <= k) return true;
   for (size_t j = 0; j < n; j++) {
-    int diag = col[0];  // col[0] stays 0: a match may start anywhere
+    int diag = col[0];
     for (size_t i = 1; i <= m; i++) {
       int up = col[i];
       int cost = (p[i - 1] == text[j]) ? 0 : 1;
@@ -54,4 +54,4 @@ bool SearchMatches(const wstring& textLower, const wstring& appLower,
   return true;
 }
 
-}  // namespace cv
+}

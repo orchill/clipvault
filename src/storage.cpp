@@ -6,8 +6,6 @@ namespace cv {
 
 static wstring ItemsPath() { return DataDir() + L"\\items.json"; }
 
-// items.json plus everything derived from it (.tmp, .corrupt.*, .unknown.*).
-// Each of these holds a copy of the clipboard history.
 static void ForEachHistoryFile(bool remove, bool* found) {
   WIN32_FIND_DATAW fd;
   HANDLE h = FindFirstFileW((DataDir() + L"\\items.json*").c_str(), &fd);
@@ -70,7 +68,7 @@ static bool ParseItem(const Json& j, Item& it) {
 Storage::Parse Storage::ParseItems(const u8* data, size_t len, std::vector<Item>& out) {
   const char* jdata = (const char*)data;
   size_t jlen = len;
-  // tolerate a UTF-8 BOM (e.g. files edited in Notepad)
+
   if (jlen >= 3 && (u8)jdata[0] == 0xEF && (u8)jdata[1] == 0xBB && (u8)jdata[2] == 0xBF) {
     jdata += 3;
     jlen -= 3;
@@ -100,16 +98,13 @@ std::string Storage::Serialize(History& hist, bool skipExpiring) {
 bool Storage::Load(History& hist) {
   Settings& s = Settings::I();
   if (!s.persist) {
-    // RAM-only session: no history file from an earlier session may linger,
-    // including quarantined copies
+
     ForEachHistoryFile(true, nullptr);
     return true;
   }
 
   std::vector<u8> raw;
-  // Only a file that is genuinely absent means "fresh start". An unreadable or
-  // empty file is not trustworthy: report it so the caller does not sweep the
-  // blobs it may still reference.
+
   if (!ReadAllBytes(ItemsPath(), raw)) return !FileExistsW(ItemsPath());
   if (raw.empty()) return false;
 
@@ -118,13 +113,13 @@ bool Storage::Load(History& hist) {
     case Parse::Ok:
       break;
     case Parse::Corrupt: {
-      // quarantine corrupt file, start fresh (spec: handle corruption gracefully)
+
       wstring dead = ItemsPath() + L".corrupt." + std::to_wstring(GetTickCount64());
       MoveFileExW(ItemsPath().c_str(), dead.c_str(), MOVEFILE_REPLACE_EXISTING);
       return false;
     }
     case Parse::UnknownSchema: {
-      // unknown schema: quarantine like corruption rather than mis-parsing
+
       wstring deadv = ItemsPath() + L".unknown." + std::to_wstring(GetTickCount64());
       MoveFileExW(ItemsPath().c_str(), deadv.c_str(), MOVEFILE_REPLACE_EXISTING);
       return false;
@@ -132,7 +127,7 @@ bool Storage::Load(History& hist) {
     case Parse::NotHistory:
       return false;
   }
-  // tolerate blobs that disappeared on disk
+
   for (auto& it : loaded) {
     if (!it.blobFile.empty() && !FileExistsW(BlobDir() + L"\\" + Utf8ToUtf16(it.blobFile))) it.blobFile.clear();
     if (!it.imgFile.empty() && !FileExistsW(BlobDir() + L"\\" + Utf8ToUtf16(it.imgFile))) {
@@ -147,7 +142,7 @@ bool Storage::Load(History& hist) {
 bool Storage::Save(History& hist) {
   Settings& s = Settings::I();
   if (!s.persist) {
-    // nothing may be kept between restarts: remove every history file
+
     ForEachHistoryFile(true, nullptr);
     return !FileExistsW(ItemsPath());
   }
@@ -156,4 +151,4 @@ bool Storage::Save(History& hist) {
   return WriteAllBytesAtomic(ItemsPath(), out.data(), out.size());
 }
 
-}  // namespace cv
+}

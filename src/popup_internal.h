@@ -1,5 +1,3 @@
-// popup_internal.h — pieces shared by popup.cpp (window + input), popup_paint.cpp
-// (drawing, hit testing) and popup_preview.cpp (hover preview). Not for other files.
 #pragma once
 #include "app.h"
 
@@ -12,27 +10,26 @@ namespace popup {
 struct PopupState {
   std::vector<Item*> view;
   int sel = 0;
-  int scroll = 0;  // first visible row
-  int hover = -1;  // view index under cursor, -1 none
-  int hoverBtn = 0;  // 0 none, 1 pin, 2 delete
-  int chip = 0;    // 0 All, 1 Text, 2 Images, 3 Pinned
+  int scroll = 0;
+  int hover = -1;
+  int hoverBtn = 0;
+  int chip = 0;
   wstring search, searchLower;
   RECT rcHeader{}, rcSearch{}, rcChips{}, rcList{}, rcFooter{}, rcGear{}, rcClose{};
-  RECT rcChip[4]{};  // the four filter chips, computed once in Layout()
+  RECT rcChip[4]{};
   int rowH = 0;
   bool dragScroll = false;
   int dragY0 = 0, dragScroll0 = 0;
   bool trackMouse = false;
-  int resizeEdges = 0;  // while dragging an edge/corner: EDGE_* bits
-  POINT resizeStart{};  // cursor (screen) when the drag began
-  RECT resizeRect{};    // window rect when the drag began
+  int resizeEdges = 0;
+  POINT resizeStart{};
+  RECT resizeRect{};
   int visibleRows = 1;
   int totalRowsPx = 0;
 };
 
 PopupState* S();
 
-// geometry and view
 void Layout(HWND hwnd);
 void EnsureVisible(PopupState& s);
 void RebuildView();
@@ -43,12 +40,20 @@ int PinBtnRect(PopupState& s, int idx, RECT* out);
 int DelBtnRect(PopupState& s, int idx, RECT* out);
 bool InRect(const RECT& r, int x, int y);
 
-// painting
 void Paint(HWND hwnd);
-// true when the row should show dots instead of the text (card numbers, obvious keys)
+
+LRESULT OnMouseMove(HWND hwnd, LPARAM lParam);
+LRESULT OnMouseLeave(HWND hwnd);
+LRESULT OnMouseWheel(HWND hwnd, WPARAM wParam);
+LRESULT OnLButtonDown(HWND hwnd, LPARAM lParam);
+LRESULT OnLButtonDblClk(HWND hwnd, LPARAM lParam);
+LRESULT OnLButtonUp(HWND hwnd);
+LRESULT OnRButtonUp(HWND hwnd, LPARAM lParam);
+LRESULT OnSetCursor(HWND hwnd);
+
+
 bool RowIsHidden(const Item& it);
 
-// hover preview (large image, or the full text of a long item)
 void HidePreview();
 void UpdatePreviewIntent(HWND hwnd, int row);
 void PreviewTimerFired(HWND hwnd);
@@ -78,5 +83,5 @@ inline void FillRound(Gdiplus::Graphics& g, int x, int y, int w, int h, int r, C
   g.FillPath(&b, p.get());
 }
 
-}  // namespace popup
-}  // namespace cv
+}
+}

@@ -6,7 +6,6 @@
 
 namespace cv {
 
-// ---------------- text ----------------
 wstring Utf8ToUtf16(const char* s, size_t len) {
   if (!s || !len) return wstring();
   int n = MultiByteToWideChar(CP_UTF8, 0, s, (int)len, nullptr, 0);
@@ -31,7 +30,6 @@ wstring ToLowerW(const wstring& s) {
   return out;
 }
 
-// ---------------- hashing ----------------
 u64 Fnv64Continue(u64 h, const void* data, size_t len) {
   const u8* p = (const u8*)data;
   for (size_t k = 0; k < len; k++) { h ^= p[k]; h *= 0x100000001b3ULL; }
@@ -46,14 +44,13 @@ string HashToHex(u64 h) {
   return buf;
 }
 
-// ---------------- misc ----------------
 u64 NowMs() {
   FILETIME ft;
   GetSystemTimeAsFileTime(&ft);
   ULARGE_INTEGER li;
   li.LowPart = ft.dwLowDateTime;
   li.HighPart = ft.dwHighDateTime;
-  return (u64)(li.QuadPart / 10000ULL);  // 100ns -> ms
+  return (u64)(li.QuadPart / 10000ULL);
 }
 
 wstring FormatBytes(u64 b) {
@@ -61,7 +58,7 @@ wstring FormatBytes(u64 b) {
   if (b < 1024) swprintf(buf, 64, L"%llu B", (unsigned long long)b);
   else if (b < 1024 * 1024) swprintf(buf, 64, L"%.1f KB", b / 1024.0);
   else swprintf(buf, 64, L"%.1f MB", b / (1024.0 * 1024.0));
-  // trim trailing ".0"
+
   wstring s = buf;
   size_t p = s.find(L".0 ");
   if (p != wstring::npos && p + 3 == s.size()) s.erase(p, 2);
@@ -81,7 +78,7 @@ wstring RelativeTime(u64 tsMs) {
   if (hr < 24) { swprintf(buf, 64, L"%lldh", (long long)hr); return buf; }
   i64 day = hr / 24;
   if (day < 7) { swprintf(buf, 64, L"%lldd", (long long)day); return buf; }
-  // absolute date for older items (user's local timezone, not UTC)
+
   FILETIME ft;
   ULARGE_INTEGER li;
   li.QuadPart = (u64)tsMs * 10000ULL;
@@ -160,12 +157,8 @@ wstring ExePath() {
 
 static void EnsureDir(const wstring& dir) { CreateDirectoryW(dir.c_str(), nullptr); }
 
-// The data root is resolved once (environment lookup + shell known-folder call are not
-// free and this runs on every blob access); the directories themselves are still
-// re-created on each call so a folder deleted while the app runs does not break saving.
 static wstring ResolveDataRoot() {
-  // Test/portable hook: CLIPVAULT_DATA_DIR redirects the data root so tests run
-  // hermetically instead of touching the real %LOCALAPPDATA%\ClipVault.
+
   wchar_t env[MAX_PATH];
   DWORD n = GetEnvironmentVariableW(L"CLIPVAULT_DATA_DIR", env, MAX_PATH);
   if (n > 0 && n < MAX_PATH) {
@@ -194,7 +187,6 @@ wstring DataDir() {
 
 wstring BlobDir() { return DataDir() + L"\\blobs"; }
 
-// ---------------- JSON ----------------
 string Json::dump() const {
   string out;
   dumpTo(out);
@@ -229,7 +221,7 @@ void DumpString(const wstring& w, string& out) {
   out += '"';
 }
 
-}  // namespace
+}
 
 void Json::dumpTo(string& out) const {
   switch (t) {
@@ -369,7 +361,7 @@ struct Parser {
             }
             unsigned int cp = wc;
             if (wc >= 0xD800 && wc <= 0xDBFF && end - p >= 6 && p[0] == '\\' && p[1] == 'u') {
-              // combine a valid \uXXXX\uXXXX surrogate pair (astral characters)
+
               const char* q = p + 2;
               wchar_t lo = 0;
               bool pairOk = true;
@@ -385,10 +377,9 @@ struct Parser {
                 cp = 0x10000u + ((unsigned int)(wc - 0xD800) << 10) + (unsigned int)(lo - 0xDC00);
                 p = q + 4;
               }
-              // invalid or unpaired: fall through, the lone half is encoded as
-              // before (U+FFFD on load) — same behavior, never a crash
+
             }
-            // encode as utf8
+
             if (cp < 0x80) u8 += (char)cp;
             else if (cp < 0x800) {
               u8 += (char)(0xC0 | (cp >> 6));
@@ -446,14 +437,14 @@ struct Parser {
   }
 };
 
-}  // namespace
+}
 
 bool Json::parse(const char* data, size_t len, Json& out) {
-  out = Json();  // parse replaces: a reused node must not keep old members
+  out = Json();
   Parser ps{data, data + len};
   if (!ps.parseValue(out)) return false;
   ps.ws();
   return ps.p == ps.end && !ps.fail;
 }
 
-}  // namespace cv
+}

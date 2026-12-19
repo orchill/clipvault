@@ -1,14 +1,11 @@
 #include "settings.h"
 
-
 namespace cv {
 
 static wstring ConfigPath() { return DataDir() + L"\\config.json"; }
 
 bool Settings::IsExcluded(const wstring& exeNameLower) const {
-  // exact file-name identity, not substring: an entry "code.exe" must not
-  // silently match "vscode.exe". A trailing ".*" entry keeps prefix matching
-  // for users who explicitly want it.
+
   for (auto& e : excludedApps) {
     if (e.empty()) continue;
     if (exeNameLower == e) return true;
@@ -21,7 +18,7 @@ bool Settings::IsExcluded(const wstring& exeNameLower) const {
 bool Settings::Load() {
   std::vector<u8> raw;
   if (!ReadAllBytes(ConfigPath(), raw) || raw.empty()) return false;
-  // tolerate a UTF-8 BOM (e.g. files edited in Notepad)
+
   const char* jdata = (const char*)raw.data();
   size_t jlen = raw.size();
   if (jlen >= 3 && (u8)jdata[0] == 0xEF && (u8)jdata[1] == 0xBB && (u8)jdata[2] == 0xBF) {
@@ -29,11 +26,8 @@ bool Settings::Load() {
     jlen -= 3;
   }
   Json j;
-  if (!Json::parse(jdata, jlen, j)) return false;  // corrupt -> defaults
+  if (!Json::parse(jdata, jlen, j)) return false;
 
-  // Migration: remember keys this build does not know (e.g. legacy
-  // "checkUpdatesOnStartup") so Save() writes them back untouched. Nothing
-  // the user's config contains is ever silently dropped.
   static const wchar_t* const kKnown[] = {
       L"version", L"hotkey",     L"autoPaste",    L"showTray",   L"startWithWindows",
       L"startInBackground", L"maxItems", L"persist", L"dupMode", L"autoCleanDays",
@@ -52,55 +46,51 @@ bool Settings::Load() {
   if (hk && hk->t == Json::OBJ) {
     i64 mods = hk->asInt(L"mod", (i64)hotkeyMods);
     i64 vk = hk->asInt(L"vk", (i64)hotkeyVk);
-    // a valid combo needs a modifier and a real key; otherwise keep the default
+
     const i64 kModMask = MOD_ALT | MOD_CONTROL | MOD_SHIFT | MOD_WIN;
     if ((mods & kModMask) && !(mods & ~kModMask) && vk > 0 && vk < 0xFF) {
       hotkeyMods = (UINT)mods;
       hotkeyVk = (UINT)vk;
     }
   }
-  autoPaste = j.get(L"autoPaste") ? j.get(L"autoPaste")->asBool(autoPaste) : autoPaste;
-  showTray = j.get(L"showTray") ? j.get(L"showTray")->asBool(showTray) : showTray;
-  startWithWindows =
-      j.get(L"startWithWindows") ? j.get(L"startWithWindows")->asBool(startWithWindows) : startWithWindows;
-  startInBackground =
-      j.get(L"startInBackground") ? j.get(L"startInBackground")->asBool(startInBackground) : startInBackground;
+  auto flag = [&](const wchar_t* key, bool& v, bool def) {
+    const Json* x = j.get(key);
+    v = x ? x->asBool(def) : def;
+  };
+  flag(L"autoPaste", autoPaste, autoPaste);
+  flag(L"showTray", showTray, showTray);
+  flag(L"startWithWindows", startWithWindows, startWithWindows);
+  flag(L"startInBackground", startInBackground, startInBackground);
   maxItems = (int)j.asInt(L"maxItems", maxItems);
   if (maxItems < 5) maxItems = 5;
   if (maxItems > 500) maxItems = 500;
-  persist = j.get(L"persist") ? j.get(L"persist")->asBool(persist) : persist;
-  // range-check everything a hand-edited config could break: an out-of-range
-  // value falls back to the default (enums) or is clamped (numbers)
+  flag(L"persist", persist, persist);
+
   auto inRange = [](i64 v, i64 lo, i64 hi, int def) { return v < lo || v > hi ? def : (int)v; };
   auto clamp = [](i64 v, i64 lo, i64 hi) { return (int)(v < lo ? lo : v > hi ? hi : v); };
   dupMode = inRange(j.asInt(L"dupMode", dupMode), 0, 2, (int)DupMode::MoveTop);
   autoCleanDays = clamp(j.asInt(L"autoCleanDays", autoCleanDays), 0, 3650);
   maxImageMB = clamp(j.asInt(L"maxImageMB", maxImageMB), 10, 64 * 1024);
-  pauseMonitoring =
-      j.get(L"pauseMonitoring") ? j.get(L"pauseMonitoring")->asBool(pauseMonitoring) : pauseMonitoring;
-  clearOnExit = j.get(L"clearOnExit") ? j.get(L"clearOnExit")->asBool(clearOnExit) : clearOnExit;
+  flag(L"pauseMonitoring", pauseMonitoring, pauseMonitoring);
+  flag(L"clearOnExit", clearOnExit, clearOnExit);
   themeMode = inRange(j.asInt(L"themeMode", themeMode), 0, 7, (int)ThemeMode::Rose);
-  compactRows = j.get(L"compactRows") ? j.get(L"compactRows")->asBool(compactRows) : compactRows;
-  hoverPreview = j.get(L"hoverPreview") ? j.get(L"hoverPreview")->asBool(hoverPreview) : hoverPreview;
-  useWinV = j.get(L"useWinV") ? j.get(L"useWinV")->asBool(useWinV) : useWinV;
+  flag(L"compactRows", compactRows, compactRows);
+  flag(L"hoverPreview", hoverPreview, hoverPreview);
+  flag(L"useWinV", useWinV, useWinV);
   winHistoryPrev = inRange(j.asInt(L"winHistoryPrev", -2), -2, 1, -2);
   uiScale = clamp(j.asInt(L"uiScale", uiScale), 70, 200);
-  // a stored popup size outside a sane range is ignored (back to the default size)
+
   popupW = (int)j.asInt(L"popupWidth", 0);
   popupH = (int)j.asInt(L"popupHeight", 0);
   if (popupW < 280 || popupW > 3000) popupW = 0;
   if (popupH < 280 || popupH > 3000) popupH = 0;
-  // Migration: an existing config without an explicit firstRun flag belongs
-  // to an existing user — never replay the first-run tutorial after an upgrade.
-  if (const Json* fr = j.get(L"firstRun"))
-    firstRun = fr->asBool(firstRun);
-  else
-    firstRun = false;
 
-  pasteOnClick = j.get(L"pasteOnClick") ? j.get(L"pasteOnClick")->asBool(false) : false;
-  forgetSecrets = j.get(L"forgetSecrets") ? j.get(L"forgetSecrets")->asBool(false) : false;
+  flag(L"firstRun", firstRun, false);
+
+  flag(L"pasteOnClick", pasteOnClick, false);
+  flag(L"forgetSecrets", forgetSecrets, false);
   lastSeenVersion = j.asStr(L"lastSeenVersion", L"");
-  autoUpdateCheck = j.get(L"autoUpdateCheck") ? j.get(L"autoUpdateCheck")->asBool(false) : false;
+  flag(L"autoUpdateCheck", autoUpdateCheck, false);
   lastUpdateCheck = (u64)j.asInt(L"lastUpdateCheck", 0);
 
   if (const Json* ex = j.get(L"excludedApps"); ex && ex->t == Json::ARR) {
@@ -146,7 +136,7 @@ bool Settings::Save() const {
   Json arr = Json::Arr();
   for (auto& e : excludedApps) arr.a.push_back(Json::S(e));
   j.set(L"excludedApps", std::move(arr));
-  // write back keys from other schema versions untouched
+
   for (auto& kv : extraFields.o) j.o.push_back(kv);
   string out = j.dump();
   return WriteAllBytesAtomic(ConfigPath(), out.data(), out.size());
@@ -171,8 +161,7 @@ void Settings::ApplyRunKey() {
 wstring HotkeyToString(UINT mods, UINT vk) {
   wstring s;
   wchar_t key[64] = {0};
-  // These keys share scan codes with numpad keys; without the extended-key bit
-  // GetKeyNameText returns the numpad name ("Num 8" instead of "Up").
+
   bool extended = false;
   switch (vk) {
     case VK_INSERT: case VK_DELETE: case VK_HOME: case VK_END: case VK_PRIOR: case VK_NEXT:
@@ -196,4 +185,4 @@ wstring HotkeyToString(UINT mods, UINT vk) {
   return s;
 }
 
-}  // namespace cv
+}

@@ -32,7 +32,7 @@ COLORREF Mix(COLORREF a, COLORREF b, int pctB) {
 }
 
 static bool SystemPrefersLight() {
-  // Light/Dark/System: System reads the OS "apps use light theme" toggle.
+
   DWORD v = 0, sz = sizeof(v);
   if (RegGetValueW(HKEY_CURRENT_USER,
                    L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
@@ -41,7 +41,6 @@ static bool SystemPrefersLight() {
   return false;
 }
 
-// ---- accent themes (all dark): Rose is the default ----
 struct AccentPalette {
   COLORREF bg, surface, hover, sel, stroke, text, dim, accent, accentText, error, scrollbar, sep;
 };
@@ -84,13 +83,9 @@ Theme BuildTheme(int themeMode) {
               (themeMode == (int)ThemeMode::System && !SystemPrefersLight());
   Theme t;
   t.dark = dark;
-  // Token values come from the design guide's starter tokens.css. Roles the
-  // guide does not define (hover, selected fill, scrollbar, dark danger) are
-  // derived from its base colors. Enforced by testThemeContrast.
+
   if (ap) {
-    // Accent themes share one recipe: warm/neutral charcoal layers, neutral
-    // borders, hover as a neutral lift, selection as the surface tinted 15%
-    // toward the accent, and pink/green/... reserved for active states.
+
     t.bg = ap->bg;
     t.surface = ap->surface;
     t.elevated = ap->hover;
@@ -106,46 +101,44 @@ Theme BuildTheme(int themeMode) {
     t.scrollbar = ap->scrollbar;
     t.sep = ap->sep;
     t.placeholder = ap->dim;
-    t.ringW = 1;  // thin rings: understated, not outlined in accent everywhere
+    t.ringW = 1;
   } else if (dark) {
-    t.bg          = Rgb(0x0F, 0x12, 0x16);   // --bg
-    t.surface     = Rgb(0x17, 0x1B, 0x21);   // --surface
+    t.bg          = Rgb(0x0F, 0x12, 0x16);
+    t.surface     = Rgb(0x17, 0x1B, 0x21);
     t.elevated    = Rgb(0x1D, 0x23, 0x2B);
     t.hover       = Rgb(0x1D, 0x23, 0x2B);
-    t.sel         = Rgb(0x1F, 0x2A, 0x38);   // surface tinted toward the accent
+    t.sel         = Rgb(0x1F, 0x2A, 0x38);
     t.stroke      = Rgb(0x3B, 0x9B, 0xE6);
-    t.text        = Rgb(0xE8, 0xEB, 0xEF);   // --text
-    t.textDim     = Rgb(0x9A, 0xA4, 0xB0);   // --text-dim
-    t.accent      = Rgb(0x3B, 0x9B, 0xE6);   // --accent
-    t.chipText    = Rgb(0x0B, 0x14, 0x20);   // --accent-text
-    t.error       = Rgb(0xF0, 0x71, 0x78);   // --danger (dark: guide gives none)
+    t.text        = Rgb(0xE8, 0xEB, 0xEF);
+    t.textDim     = Rgb(0x9A, 0xA4, 0xB0);
+    t.accent      = Rgb(0x3B, 0x9B, 0xE6);
+    t.chipText    = Rgb(0x0B, 0x14, 0x20);
+    t.error       = Rgb(0xF0, 0x71, 0x78);
     t.chipIdle    = Rgb(0x17, 0x1B, 0x21);
     t.scrollbar   = Rgb(0x66, 0x72, 0x7F);
-    t.sep         = Rgb(0x26, 0x2C, 0x34);   // --border
+    t.sep         = Rgb(0x26, 0x2C, 0x34);
     t.placeholder = Rgb(0x9A, 0xA4, 0xB0);
   } else {
-    t.bg          = Rgb(0xFF, 0xFF, 0xFF);   // --bg
-    t.surface     = Rgb(0xF6, 0xF7, 0xF8);   // --surface
+    t.bg          = Rgb(0xFF, 0xFF, 0xFF);
+    t.surface     = Rgb(0xF6, 0xF7, 0xF8);
     t.elevated    = Rgb(0xED, 0xEF, 0xF2);
     t.hover       = Rgb(0xED, 0xEF, 0xF2);
-    t.sel         = Rgb(0xE6, 0xF0, 0xF9);   // surface tinted toward the accent
+    t.sel         = Rgb(0xE6, 0xF0, 0xF9);
     t.stroke      = Rgb(0x0B, 0x6C, 0xB5);
-    t.text        = Rgb(0x11, 0x14, 0x18);   // --text
-    t.textDim     = Rgb(0x5C, 0x65, 0x70);   // --text-dim
-    // The guide's #0d7fd0 is only 4.2:1 against white, below its own 4.5:1
-    // rule for text/labels; this slightly deeper blue passes (5.5:1).
+    t.text        = Rgb(0x11, 0x14, 0x18);
+    t.textDim     = Rgb(0x5C, 0x65, 0x70);
+
     t.accent      = Rgb(0x0B, 0x6C, 0xB5);
-    t.chipText    = Rgb(0xFF, 0xFF, 0xFF);   // --accent-text
-    t.error       = Rgb(0xC6, 0x28, 0x28);   // --danger
+    t.chipText    = Rgb(0xFF, 0xFF, 0xFF);
+    t.error       = Rgb(0xC6, 0x28, 0x28);
     t.chipIdle    = Rgb(0xF6, 0xF7, 0xF8);
     t.scrollbar   = Rgb(0x8A, 0x94, 0xA0);
-    t.sep         = Rgb(0xE1, 0xE4, 0xE8);   // --border
+    t.sep         = Rgb(0xE1, 0xE4, 0xE8);
     t.placeholder = Rgb(0x5C, 0x65, 0x70);
   }
   return t;
 }
 
-// `px` is the CSS-style pixel size at 96 dpi (the guide's type scale is in px).
 static HFONT MakeFont(const wchar_t* face, int px, int weight, int dpi) {
   return CreateFontW(-MulDiv(px, dpi, 96), 0, 0, 0, weight, FALSE, FALSE,
                      FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
@@ -177,8 +170,7 @@ void UiCtx::ApplyDpi(HWND hwnd, int themeMode) {
     dpiX = (UINT)GetDeviceCaps(dc, LOGPIXELSX);
     ReleaseDC(hwnd, dc);
   }
-  // the user's "Size" setting scales the whole UI on top of the system DPI
-  // (S(), fonts and the window sizes all derive from `dpi`)
+
   dpi = (int)MulDiv((int)dpiX, Settings::I().uiScale, 100);
 
   th = BuildTheme(themeMode);
@@ -192,19 +184,16 @@ void UiCtx::ApplyDpi(HWND hwnd, int themeMode) {
   del(hTitle);
   del(hIcon);
 
-  // Guide type scale: --text-sm 15px for content, --text-xs 13px for metadata;
-  // weights 400 and 600 only. One family (Segoe UI) — no monospace.
   hUi = MakeFont(L"Segoe UI", 15, FW_NORMAL, dpi);
   hUiBold = MakeFont(L"Segoe UI", 15, FW_SEMIBOLD, dpi);
   hUiSmall = MakeFont(L"Segoe UI", 13, FW_NORMAL, dpi);
-  hTitle = MakeFont(L"Segoe UI", 22, FW_SEMIBOLD, dpi);  // --text-lg, welcome tutorial
-  // Icon glyphs: prefer Segoe Fluent Icons (Win11), fall back to Segoe MDL2 Assets (Win10).
+  hTitle = MakeFont(L"Segoe UI", 22, FW_SEMIBOLD, dpi);
+
   const wchar_t* iconFace =
       GlyphAvailable(L"Segoe Fluent Icons", (wchar_t)GLYPH_SEARCH) ? L"Segoe Fluent Icons"
                                                                    : L"Segoe MDL2 Assets";
   hIcon = MakeFont(iconFace, 16, FW_NORMAL, dpi);
 
-  // Geometry on the guide's 4 px grid; radius 6 (controls) and 12 (cards).
   bool compact = Settings::I().compactRows;
   rowH = compact ? S(52) : S(64);
   pad = S(12);
@@ -214,9 +203,9 @@ void UiCtx::ApplyDpi(HWND hwnd, int themeMode) {
   headerH = S(44);
   rad = S(6);
   radCard = S(12);
-  // popup size: the default, or what the user last dragged it to (stored unscaled)
+
   width = S(Settings::I().popupW > 0 ? Settings::I().popupW : 440);
   height = S(Settings::I().popupH > 0 ? Settings::I().popupH : 560);
 }
 
-}  // namespace cv
+}
