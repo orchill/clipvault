@@ -1066,6 +1066,11 @@ static void testSnippetsAndBackup() {
 
   Storage::DropBackup();
   CHECK(!FileExistsW(DataDir() + L"\\items.json.bak"));
+  CHECK(st.Save(h2));
+  CHECK(!FileExistsW(DataDir() + L"\\items.json.bak"));
+  CHECK(st.Save(h2));
+  CHECK(FileExistsW(DataDir() + L"\\items.json.bak"));
+  Storage::DropBackup();
   Settings fresh;
   CHECK(fresh.IsExcluded(L"keepassxc.exe"));
 }

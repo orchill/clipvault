@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.8.1
+- The history backup copy is now removed as soon as you delete or edit an item, so removed text does not linger in it.
+
 ## 1.8.0
 - Pick several items with `Ctrl`+click (or `Ctrl+Space`) and press `Enter` to paste them together, one per line.
 - `Ctrl+Enter` pastes the picked items one at a time: press your shortcut again for each next item. Stop it from the tray menu.

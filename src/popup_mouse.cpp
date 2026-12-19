@@ -228,6 +228,7 @@ LRESULT OnLButtonDown(HWND hwnd, LPARAM lParam) {
     DelBtnRect(s, row, &dr);
     if (InRect(dr, x, y)) {
       a.history.Remove(s.view[row]->id);
+      Storage::DropBackup();
       a.SchedulePersist();
       PopupRefresh();
       return 0;
@@ -345,6 +346,7 @@ LRESULT OnRButtonUp(HWND hwnd, LPARAM lParam) {
     case CM_DELETE:
       if (it) {
         a.history.Remove(it->id);
+        Storage::DropBackup();
         a.SchedulePersist();
         RebuildView();
         InvalidateRect(hwnd, nullptr, FALSE);

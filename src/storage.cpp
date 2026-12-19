@@ -21,7 +21,12 @@ static void ForEachHistoryFile(bool remove, bool* found) {
   FindClose(h);
 }
 
-void Storage::DropBackup() { DeleteFileQuiet(BackupPath()); }
+static bool g_skipBackupOnce = false;
+
+void Storage::DropBackup() {
+  DeleteFileQuiet(BackupPath());
+  g_skipBackupOnce = true;
+}
 
 static void AdoptChecked(History& hist, std::vector<Item>&& loaded) {
   for (auto& it : loaded) {
@@ -185,6 +190,7 @@ bool Storage::Save(History& hist) {
   }
 
   if (s.forgetSecrets) DropBackup();
+  else if (g_skipBackupOnce) g_skipBackupOnce = false;
   else RefreshBackup();
   string out = Serialize(hist);
   return WriteAllBytesAtomic(ItemsPath(), out.data(), out.size());

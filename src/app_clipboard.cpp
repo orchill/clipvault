@@ -133,6 +133,7 @@ void App::ForgetExpired() {
     i++;
   }
   if (removed) {
+    Storage::DropBackup();
     SchedulePersist();
     PopupRefresh();
   }

@@ -469,7 +469,10 @@ void PopupEditItem(i64 id) {
   a.HidePopup(false);
   if (!EditTextDialog(L"Edit item", text)) return;
   it = a.history.Find(id);
-  if (it && text != it->text && a.history.EditText(id, text)) a.SchedulePersist();
+  if (it && text != it->text && a.history.EditText(id, text)) {
+    Storage::DropBackup();
+    a.SchedulePersist();
+  }
   PopupRefresh();
 }
 
@@ -494,6 +497,7 @@ void PopupDeleteSelection() {
   PopupState& s = *S();
   if (s.sel >= 0 && s.sel < (int)s.view.size()) {
     A().history.Remove(s.view[s.sel]->id);
+    Storage::DropBackup();
     A().SchedulePersist();
     PopupRefresh();
   }
