@@ -32,8 +32,11 @@ The executables are not code-signed, so Windows SmartScreen may show a warning t
 
 - **Full history** of text, rich text (RTF), HTML, emojis, fancy Unicode, images and copied files
 - **Format-preserving restore** — an image goes back as an image, RTF as RTF, files as a file list
-- **Search as you type** plus filters: All / Text / Images / Pinned. It also matches the app a copy came from (try "chrome") and forgives a typo when nothing matches exactly
+- **Search as you type** plus filters: All / Text / Images / Pinned / Snippets. It also matches the app a copy came from (try "chrome") and forgives a typo when nothing matches exactly
 - **Pin** the entries you use often — pinned items never age out
+- **Snippets** — text you reuse. Save an entry as a snippet from the right-click menu, or press `Ctrl+N` to write one. Snippets have their own filter and stay when you clear history
+- **Pick several** entries with `Ctrl`+click and paste them together, or one at a time
+- **Edit** an entry before pasting it (`F2` or right-click)
 - **Duplicate handling** — copying the same thing again moves it to the top
 - **Large preview** on hover for images and long text (press `Tab` to peek at the selected item); right-click an image for *Open image*
 - **Resizable** — drag any edge or corner of the list to make it bigger or smaller (it remembers), or pick Small / Normal / Large / Extra large under Settings → Size to scale everything
@@ -53,7 +56,7 @@ Both built-in switches are reversible, and neither touches system files. Only pl
 
 ## Privacy
 
-Your history stays on your machine: nothing you copy is ever uploaded, and there is no telemetry and no account. The only thing ClipVault connects to is GitHub: when you click **Check for updates**, and once a day if you turn on "Check for updates once a day" in Settings (it is off by default). You can pause monitoring, delete entries, clear history, disable persistence, and exclude specific apps from ever being recorded. Copies that a password manager marks as private are skipped automatically, and an optional setting forgets copied card numbers and access keys after a minute (it guesses from the text, so it is off by default). Card numbers and obvious keys also show as dots in the list so they are not readable over your shoulder.
+Your history stays on your machine: nothing you copy is ever uploaded, and there is no telemetry and no account. The only thing ClipVault connects to is GitHub: when you click **Check for updates**, and once a day if you turn on "Check for updates once a day" in Settings (it is off by default). While ClipVault runs it keeps one backup copy of your history file (refreshed every ten minutes) so a crash cannot lose it; the copy is deleted when you quit, clear history or turn on the forget setting. Password managers such as KeePass and Bitwarden are ignored by default. You can pause monitoring, delete entries, clear history, disable persistence, and exclude specific apps from ever being recorded. Copies that a password manager marks as private are skipped automatically, and an optional setting forgets copied card numbers and access keys after a minute (it guesses from the text, so it is off by default). Card numbers and obvious keys also show as dots in the list so they are not readable over your shoulder.
 
 ## Performance
 
@@ -97,6 +100,10 @@ build\test_core.exe
 | `Alt+1` – `Alt+9` | Paste one of the first nine entries |
 | `Tab` | Peek at the whole selected entry |
 | `Ctrl+P` | Pin / unpin |
+| `Ctrl+click` or `Ctrl+Space` | Pick several entries; `Enter` pastes them together, one per line |
+| `Ctrl+Enter` | Paste the picked entries one at a time (press your shortcut for each next one) |
+| `F2` | Edit the selected entry |
+| `Ctrl+N` | Write a new snippet |
 | `Del` | Delete entry |
 | `Esc` | Close |
 
@@ -106,7 +113,7 @@ build\test_core.exe
 
 Settings is one short window with changes applied immediately:
 
-- **General** — the shortcut, start with Windows, paste when you press Enter, paste with a single click, remember history after restart, check for updates once a day
+- **General** — the shortcut, start with Windows, paste when you press Enter, paste with a single click, group items by app, remember history after restart, check for updates once a day
 - **Appearance** — theme (Rose by default; Sage, Lavender, Sky, Apricot, Dark, Light or match Windows) and Size
 - **Windows+V (experimental)** — see above
 - **Privacy** — forget card numbers and keys after a minute, apps to ignore, Clear history, and Export / Import of your history to a `.cvbackup` file (not encrypted, so keep it private)

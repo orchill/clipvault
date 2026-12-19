@@ -10,7 +10,7 @@ namespace popup {
 
 namespace {
 
-enum { CM_ACTIVATE = 2001, CM_PIN = 2002, CM_DELETE = 2003, CM_COPY = 2004, CM_OPENIMAGE = 2005, CM_PLAIN = 2006 };
+enum { CM_ACTIVATE = 2001, CM_PIN = 2002, CM_DELETE = 2003, CM_COPY = 2004, CM_OPENIMAGE = 2005, CM_PLAIN = 2006, CM_EDIT = 2007, CM_SNIPPET = 2008 };
 
 enum { EDGE_L = 1, EDGE_T = 2, EDGE_R = 4, EDGE_B = 8 };
 
@@ -80,7 +80,7 @@ void FinishResize(HWND hwnd) {
 }
 
 int ChipAt(PopupState& s, int x, int y) {
-  for (int k = 0; k < 4; k++)
+  for (int k = 0; k < 5; k++)
     if (InRect(s.rcChip[k], x, y)) return k;
   return -1;
 }
@@ -238,6 +238,13 @@ LRESULT OnLButtonDown(HWND hwnd, LPARAM lParam) {
       PopupRefresh();
       return 0;
     }
+    if (GetKeyState(VK_CONTROL) & 0x8000) {
+      ToggleMark(s, s.view[row]->id);
+      s.sel = row;
+      InvalidateRect(hwnd, nullptr, FALSE);
+      return 0;
+    }
+    s.marked.clear();
     s.sel = row;
     InvalidateRect(hwnd, nullptr, FALSE);
     if (Settings::I().pasteOnClick) a.RestoreAndPaste(s.view[row]);
@@ -249,6 +256,7 @@ LRESULT OnLButtonDblClk(HWND hwnd, LPARAM lParam) {
   App& a = A();
   PopupState& s = *S();
   int x = GET_X_LPARAM(lParam), y = GET_Y_LPARAM(lParam);
+  if (GetKeyState(VK_CONTROL) & 0x8000) return OnLButtonDown(hwnd, lParam);
   int listH = s.rcList.bottom - s.rcList.top;
   if (s.totalRowsPx > listH && x >= s.rcList.right - a.ui.S(12)) return 0;
   if (!InRect(s.rcList, x, y)) {
@@ -298,12 +306,16 @@ LRESULT OnRButtonUp(HWND hwnd, LPARAM lParam) {
   if (s.view[row]->type == ItemType::Rtf || s.view[row]->type == ItemType::Html)
     AppendMenuW(m, MF_STRING, CM_PLAIN, L"Paste as plain text");
   AppendMenuW(m, MF_STRING, CM_COPY, L"Copy again");
+  if (CanEdit(*s.view[row])) AppendMenuW(m, MF_STRING, CM_EDIT, L"Edit…\tF2");
+  if (s.view[row]->type != ItemType::Image)
+    AppendMenuW(m, MF_STRING | (s.view[row]->snippet ? MF_CHECKED : 0), CM_SNIPPET,
+                s.view[row]->snippet ? L"Remove from snippets" : L"Save as snippet");
   if (s.view[row]->type == ItemType::Image && !s.view[row]->imgFile.empty()) {
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(m, MF_STRING, CM_OPENIMAGE, L"Open image");
   }
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(m, MF_STRING | (s.view[row]->pinned ? MF_CHECKED : 0), CM_PIN,
+  AppendMenuW(m, MF_STRING | (s.view[row]->pinned ? MF_CHECKED : 0) | (s.view[row]->snippet ? MF_GRAYED : 0), CM_PIN,
               s.view[row]->pinned ? L"Unpin" : L"Pin");
   AppendMenuW(m, MF_STRING, CM_DELETE, L"Delete");
 
@@ -333,6 +345,17 @@ LRESULT OnRButtonUp(HWND hwnd, LPARAM lParam) {
     case CM_DELETE:
       if (it) {
         a.history.Remove(it->id);
+        a.SchedulePersist();
+        RebuildView();
+        InvalidateRect(hwnd, nullptr, FALSE);
+      }
+      break;
+    case CM_EDIT:
+      if (it) PopupEditItem(it->id);
+      break;
+    case CM_SNIPPET:
+      if (it) {
+        a.history.SetSnippet(it->id, !it->snippet);
         a.SchedulePersist();
         RebuildView();
         InvalidateRect(hwnd, nullptr, FALSE);

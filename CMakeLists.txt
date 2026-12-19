@@ -29,6 +29,7 @@ add_executable(ClipVault WIN32
   src/theme.cpp
   src/util.cpp
   src/popup.cpp
+  src/edit_dialog.cpp
   src/popup_mouse.cpp
   src/popup_paint.cpp
   src/popup_preview.cpp

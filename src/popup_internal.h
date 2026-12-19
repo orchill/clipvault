@@ -16,7 +16,7 @@ struct PopupState {
   int chip = 0;
   wstring search, searchLower;
   RECT rcHeader{}, rcSearch{}, rcChips{}, rcList{}, rcFooter{}, rcGear{}, rcClose{};
-  RECT rcChip[4]{};
+  RECT rcChip[5]{};
   int rowH = 0;
   bool dragScroll = false;
   int dragY0 = 0, dragScroll0 = 0;
@@ -26,9 +26,15 @@ struct PopupState {
   RECT resizeRect{};
   int visibleRows = 1;
   int totalRowsPx = 0;
+  std::vector<i64> marked;
 };
 
 PopupState* S();
+
+bool IsMarked(const PopupState& s, i64 id);
+void ToggleMark(PopupState& s, i64 id);
+std::vector<Item*> MarkedItems(PopupState& s);
+bool CanEdit(const Item& it);
 
 void Layout(HWND hwnd);
 void EnsureVisible(PopupState& s);

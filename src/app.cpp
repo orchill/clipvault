@@ -62,13 +62,14 @@ void App::Shutdown() {
   if (s.clearOnExit) history.ClearAll();
   PersistNow();
 
-  if (!s.persist) history.ClearAll();
+  if (!s.persist) history.ClearAll(true);
   if (!s.persist || s.clearOnExit) history.SweepOrphanBlobs();
   history.FreeThumbs();
   if (g_trayAdded) {
     Shell_NotifyIconW(NIM_DELETE, &g_nid);
     g_trayAdded = false;
   }
+  Storage::DropBackup();
   UnregisterHotKey(hwndMain, HOTKEY_ID);
   RemoveClipboardFormatListener(hwndMain);
 }
@@ -114,6 +115,7 @@ void App::ConfirmClearHistory(HWND parent) {
   if (MessageBoxW(parent, L"Clear the clipboard history? Pinned items are kept.", L"ClipVault",
                   MB_YESNO | MB_ICONQUESTION) == IDYES) {
     history.ClearUnpinned();
+    Storage::DropBackup();
     SchedulePersist();
     PopupRefresh();
   }
@@ -134,7 +136,7 @@ bool App::CursorOverTrayIcon() const {
 void App::TogglePopup() {
   if (IsWindowVisible(hwndMain))
     HidePopup(true);
-  else
+  else if (!PasteNextQueued())
     ShowPopup();
 }
 
@@ -199,6 +201,18 @@ void App::OnKey(KeyCmd cmd) {
       break;
     case KeyCmd::EnterPlain:
       PopupActivateSelection(true);
+      break;
+    case KeyCmd::EnterQueue:
+      PopupStartQueue();
+      break;
+    case KeyCmd::Mark:
+      PopupToggleMark();
+      break;
+    case KeyCmd::Edit:
+      PopupEditSelection();
+      break;
+    case KeyCmd::NewSnippet:
+      PopupNewSnippet();
       break;
     case KeyCmd::Delete:
       PopupDeleteSelection();
@@ -310,12 +324,16 @@ static void DoPasteTick() {
 static void ShowTrayMenu(HWND hwnd) {
   Settings& s = Settings::I();
   App& a = A();
-  enum { M_OPEN = 1001, M_SETTINGS, M_PAUSE, M_CLEAR, M_PASTE, M_STARTUP, M_UPDATE, M_QUIT };
+  enum { M_OPEN = 1001, M_SETTINGS, M_PAUSE, M_CLEAR, M_PASTE, M_STARTUP, M_UPDATE, M_QUIT, M_QUEUE };
 
   HMENU m = CreatePopupMenu();
   wstring openLabel = L"Open clipboard history" + wstring(L"\t") + HotkeyToString(s.hotkeyMods, s.hotkeyVk);
   auto check = [](bool on) -> UINT { return MF_STRING | (on ? MF_CHECKED : 0); };
   AppendMenuW(m, MF_STRING, M_OPEN, openLabel.c_str());
+  if (!a.pasteQueue.empty()) {
+    wstring q = L"Stop pasting one by one (" + std::to_wstring(a.pasteQueue.size()) + L" left)";
+    AppendMenuW(m, MF_STRING, M_QUEUE, q.c_str());
+  }
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(m, check(s.pauseMonitoring), M_PAUSE, L"Pause monitoring");
   AppendMenuW(m, check(s.autoPaste), M_PASTE, L"Paste on Enter");
@@ -340,6 +358,7 @@ static void ShowTrayMenu(HWND hwnd) {
 
   switch (cmd) {
     case M_OPEN: a.ShowPopup(); break;
+    case M_QUEUE: a.CancelPasteQueue(); break;
     case M_SETTINGS: OpenSettingsWindow(); break;
     case M_PAUSE: s.pauseMonitoring = !s.pauseMonitoring; a.CommitSettings(); break;
     case M_PASTE: s.autoPaste = !s.autoPaste; a.CommitSettings(); break;
@@ -399,6 +418,14 @@ LRESULT AppWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_TIMER:
       if (wParam == TIMER_PERSIST) DoPersistTick();
       else if (wParam == TIMER_PASTE) {
+        static int waited = 0;
+        bool held = ((GetAsyncKeyState(VK_SHIFT) | GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU) |
+                      GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0;
+        if (held && waited < 20) {
+          waited++;
+          return 0;
+        }
+        waited = 0;
         KillTimer(hwnd, TIMER_PASTE);
         DoPasteTick();
       } else if (wParam == TIMER_FORGET) {

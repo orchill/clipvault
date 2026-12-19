@@ -9,25 +9,11 @@
 
 namespace cv {
 
-static i64 NewId() {
-  App& a = A();
-  return (i64)NowMs() * 1000 + (a.nextId++ % 1000);
-}
+i64 App::NewItemId() { return (i64)NowMs() * 1000 + (nextId++ % 1000); }
 
-static u64 TextHash(const wstring& text) {
-  if (text.find(L'\r') == wstring::npos) return Fnv64(text.data(), text.size() * 2);
-  wstring norm;
-  norm.reserve(text.size());
-  for (size_t k = 0; k < text.size(); k++) {
-    if (text[k] == L'\r') {
-      if (k + 1 < text.size() && text[k + 1] == L'\n') continue;
-      norm += L'\n';
-    } else {
-      norm += text[k];
-    }
-  }
-  return Fnv64(norm.data(), norm.size() * 2);
-}
+static i64 NewId() { return A().NewItemId(); }
+
+static u64 TextHash(const wstring& text) { return History::HashText(text); }
 
 void App::OnClipboardUpdate() {
   DWORD seq = GetClipboardSequenceNumber();
@@ -204,19 +190,93 @@ bool App::WriteToClipboard(const Item& it, bool plainText) {
   return ok;
 }
 
-void App::RestoreAndPaste(Item* it, bool plainText) {
-  if (!it) return;
-  ALOG("RestoreAndPaste: id=%lld type=%d img=%s", (long long)it->id, (int)it->type, it->imgFile.c_str());
-  bool ok = WriteToClipboard(*it, plainText);
-  if (!ok) {
-
-    return;
-  }
+bool App::PasteNow(const Item& it, bool plainText, bool force) {
+  if (!WriteToClipboard(it, plainText)) return false;
   HidePopup(true);
-  if (Settings::I().autoPaste && prevWindow && IsWindow(prevWindow)) {
+  if ((force || Settings::I().autoPaste) && prevWindow && IsWindow(prevWindow)) {
     SetForegroundWindow(prevWindow);
     SetTimer(hwndMain, TIMER_PASTE, 90, nullptr);
   }
+  return true;
+}
+
+void App::RestoreAndPaste(Item* it, bool plainText) {
+  if (!it) return;
+  ALOG("RestoreAndPaste: id=%lld type=%d img=%s", (long long)it->id, (int)it->type, it->imgFile.c_str());
+  PasteNow(*it, plainText, false);
+}
+
+static Item JoinedText(const std::vector<Item*>& items) {
+  Item joined;
+  for (Item* it : items) {
+    if (it->type == ItemType::Image) continue;
+    if (!joined.text.empty()) joined.text += L"\r\n";
+    joined.text += it->text;
+  }
+  joined.type = ItemType::Text;
+  joined.hash = History::HashText(joined.text);
+  joined.size = joined.text.size() * 2;
+  return joined;
+}
+
+void App::PasteJoined(const std::vector<Item*>& items) {
+  Item joined = JoinedText(items);
+  if (joined.text.empty()) return;
+  PasteNow(joined, false, false);
+}
+
+void App::StartPasteQueue(const std::vector<Item*>& items) {
+  pasteQueue.clear();
+  for (Item* it : items) pasteQueue.push_back(it->id);
+  queueStamp = NowMs();
+  UpdateTray();
+  PasteNextQueued();
+}
+
+void App::CancelPasteQueue() {
+  pasteQueue.clear();
+  UpdateTray();
+}
+
+bool App::PasteNextQueued() {
+  if (pasteQueue.empty()) return false;
+  if (NowMs() - queueStamp > 10ULL * 60 * 1000) {
+    CancelPasteQueue();
+    return false;
+  }
+  while (!pasteQueue.empty()) {
+    i64 id = pasteQueue.front();
+    pasteQueue.erase(pasteQueue.begin());
+    Item* it = history.Find(id);
+    if (!it) continue;
+    queueStamp = NowMs();
+    if (!IsWindowVisible(hwndMain)) prevWindow = GetForegroundWindow();
+    PasteNow(*it, false, true);
+    break;
+  }
+  UpdateTray();
+  return true;
+}
+
+void App::AddSnippet(const wstring& text) {
+  if (text.empty() || text.size() > Item::kTextRamCap) return;
+  Item it;
+  it.id = NewItemId();
+  it.type = ItemType::Text;
+  it.text = text;
+  it.textLower = ToLowerW(text);
+  it.hash = History::HashText(text);
+  it.size = text.size() * 2;
+  it.ts = NowMs();
+  it.snippet = true;
+  it.pinned = true;
+  if (Item* ex = history.FindHash(it.hash)) {
+    history.SetSnippet(ex->id, true);
+  } else {
+    history.Add(std::move(it));
+  }
+  SchedulePersist();
+  PopupRefresh();
 }
 
 void App::CopyAgain(const Item& it) { WriteToClipboard(it); }

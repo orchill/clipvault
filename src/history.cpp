@@ -97,6 +97,7 @@ bool History::Remove(i64 id) {
 
 bool History::SetPinned(i64 id, bool pin) {
   for (size_t k = 0; k < items_.size(); k++) {
+    if (items_[k].id == id && items_[k].snippet && !pin) return false;
     if (items_[k].id == id && items_[k].pinned != pin) {
       items_[k].pinned = pin;
       Item moved = std::move(items_[k]);
@@ -126,15 +127,63 @@ void History::ClearUnpinned() {
   GcUnreferenced(names);
 }
 
-void History::ClearAll() {
+void History::ClearAll(bool includeSnippets) {
   std::vector<string> names;
+  std::vector<Item> kept;
   for (auto& it : items_) {
+    if (it.snippet && !includeSnippets) {
+      kept.push_back(std::move(it));
+      continue;
+    }
     names.push_back(it.blobFile);
     names.push_back(it.imgFile);
   }
-  items_.clear();
-  pinnedCount_ = 0;
+  items_ = std::move(kept);
+  pinnedCount_ = items_.size();
   GcUnreferenced(names);
+}
+
+bool History::SetSnippet(i64 id, bool on) {
+  Item* it = Find(id);
+  if (!it || it->snippet == on) return false;
+  if (on && it->type == ItemType::Image) return false;
+  it->snippet = on;
+  if (on && !it->pinned) {
+    it->forgetAt = 0;
+    SetPinned(id, true);
+  }
+  return true;
+}
+
+u64 History::HashText(const wstring& text) {
+  if (text.find(L'\r') == wstring::npos) return Fnv64(text.data(), text.size() * 2);
+  wstring norm;
+  norm.reserve(text.size());
+  for (size_t k = 0; k < text.size(); k++) {
+    if (text[k] == L'\r') {
+      if (k + 1 < text.size() && text[k + 1] == L'\n') continue;
+      norm += L'\n';
+    } else {
+      norm += text[k];
+    }
+  }
+  return Fnv64(norm.data(), norm.size() * 2);
+}
+
+bool History::EditText(i64 id, const wstring& text) {
+  Item* it = Find(id);
+  if (!it || it->type == ItemType::Image || it->type == ItemType::Files || text.empty()) return false;
+  if (text.size() > Item::kTextRamCap) return false;
+  string oldBlob = it->blobFile;
+  it->type = ItemType::Text;
+  it->text = text;
+  it->textLower = ToLowerW(text);
+  it->hash = HashText(text);
+  it->size = text.size() * 2;
+  it->blobFile.clear();
+  it->hideRow = -1;
+  if (!oldBlob.empty()) GcUnreferenced({oldBlob});
+  return true;
 }
 
 void History::AutoClean(int days) {
@@ -208,10 +257,18 @@ void History::BuildView(const wstring& searchLower, int filter, std::vector<Item
         continue;
       if (filter == 2 && it.type != ItemType::Image) continue;
       if (filter == 3 && !it.pinned) continue;
+      if (filter == 4 && !it.snippet) continue;
       if (!tokens.empty() && !SearchMatches(it.textLower, ToLowerW(it.srcApp), tokens, fuzzy)) continue;
       out.push_back(&it);
     }
     if (tokens.empty()) break;
+  }
+  if (Settings::I().sortByApp) {
+    auto key = [](const Item* it) { return ToLowerW(it->srcApp); };
+    std::stable_sort(out.begin(), out.end(), [&](const Item* a, const Item* b) {
+      if (a->pinned != b->pinned) return a->pinned;
+      return key(a) < key(b);
+    });
   }
 }
 

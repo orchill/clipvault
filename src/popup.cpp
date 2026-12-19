@@ -1,5 +1,6 @@
 #include "popup.h"
 #include "popup_internal.h"
+#include "edit_dialog.h"
 #include "settings_window.h"
 
 #include <commctrl.h>
@@ -8,6 +9,8 @@
 #include <gdiplus.h>
 #include <windowsx.h>
 #include <shellapi.h>
+
+#include <algorithm>
 
 namespace cv {
 
@@ -41,11 +44,11 @@ void Layout(HWND hwnd) {
   s.visibleRows = s.rowH ? (s.rcList.bottom - s.rcList.top) / s.rowH : 1;
 
   {
-    static const wchar_t* const labels[4] = {L"All", L"Text", L"Images", L"Pinned"};
+    static const wchar_t* const labels[5] = {L"All", L"Text", L"Images", L"Pinned", L"Snippets"};
     HDC mdc = GetDC(hwnd);
     HFONT old = (HFONT)SelectObject(mdc, u.hUi);
     int cx = s.rcChips.left;
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < 5; k++) {
       SIZE sz;
       GetTextExtentPoint32W(mdc, labels[k], (int)wcslen(labels[k]), &sz);
       int cw = sz.cx + u.S(24);
@@ -84,6 +87,29 @@ void RebuildView() {
 int MaxScroll(PopupState& s) {
   int m = (int)s.view.size() - s.visibleRows;
   return m < 0 ? 0 : m;
+}
+
+bool IsMarked(const PopupState& s, i64 id) {
+  return std::find(s.marked.begin(), s.marked.end(), id) != s.marked.end();
+}
+
+void ToggleMark(PopupState& s, i64 id) {
+  auto it = std::find(s.marked.begin(), s.marked.end(), id);
+  if (it == s.marked.end()) s.marked.push_back(id);
+  else s.marked.erase(it);
+}
+
+std::vector<Item*> MarkedItems(PopupState& s) {
+  std::vector<Item*> out;
+  for (Item* it : s.view)
+    if (IsMarked(s, it->id)) out.push_back(it);
+  return out;
+}
+
+bool CanEdit(const Item& it) {
+  if (it.type == ItemType::Image || it.type == ItemType::Files) return false;
+  if (it.type == ItemType::Text && !it.blobFile.empty()) return false;
+  return !it.text.empty() && it.text.size() < Item::kTextRamCap;
 }
 
 }
@@ -163,8 +189,26 @@ static LRESULT CALLBACK EditProc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR, D
           return 0;
         case VK_RETURN:
           PostMessageW(A().hwndMain, WM_APP_KEY,
-                       (WPARAM)((GetKeyState(VK_SHIFT) & 0x8000) ? KeyCmd::EnterPlain : KeyCmd::Enter), 0);
+                       (WPARAM)((GetKeyState(VK_CONTROL) & 0x8000)
+                                    ? KeyCmd::EnterQueue
+                                    : (GetKeyState(VK_SHIFT) & 0x8000) ? KeyCmd::EnterPlain : KeyCmd::Enter),
+                       0);
           return 0;
+        case VK_SPACE:
+          if (GetKeyState(VK_CONTROL) & 0x8000) {
+            PostMessageW(A().hwndMain, WM_APP_KEY, (WPARAM)KeyCmd::Mark, 0);
+            return 0;
+          }
+          break;
+        case VK_F2:
+          PostMessageW(A().hwndMain, WM_APP_KEY, (WPARAM)KeyCmd::Edit, 0);
+          return 0;
+        case 'N':
+          if (GetKeyState(VK_CONTROL) & 0x8000) {
+            PostMessageW(A().hwndMain, WM_APP_KEY, (WPARAM)KeyCmd::NewSnippet, 0);
+            return 0;
+          }
+          break;
         case VK_ESCAPE: PostMessageW(A().hwndMain, WM_APP_KEY, (WPARAM)KeyCmd::Esc, 0); return 0;
         case VK_DELETE:
 
@@ -363,6 +407,7 @@ void PopupReset() {
   PopupState& s = *S();
   App& a = A();
   s.chip = 0;
+  s.marked.clear();
   s.sel = 0;
   s.scroll = 0;
   s.hover = -1;
@@ -388,7 +433,56 @@ void PopupRebuild() {
 
 void PopupActivateSelection(bool plainText) {
   PopupState& s = *S();
+  std::vector<Item*> marked = MarkedItems(s);
+  if (marked.size() > 1) {
+    s.marked.clear();
+    A().PasteJoined(marked);
+    return;
+  }
+  if (marked.size() == 1) s.sel = (int)(std::find(s.view.begin(), s.view.end(), marked[0]) - s.view.begin());
+  s.marked.clear();
   if (s.sel >= 0 && s.sel < (int)s.view.size()) A().RestoreAndPaste(s.view[s.sel], plainText);
+}
+
+void PopupToggleMark() {
+  PopupState& s = *S();
+  if (s.sel < 0 || s.sel >= (int)s.view.size()) return;
+  ToggleMark(s, s.view[s.sel]->id);
+  if (s.sel + 1 < (int)s.view.size()) s.sel++;
+  EnsureVisible(s);
+  InvalidateRect(A().hwndMain, nullptr, FALSE);
+}
+
+void PopupStartQueue() {
+  PopupState& s = *S();
+  std::vector<Item*> marked = MarkedItems(s);
+  if (marked.empty() && s.sel >= 0 && s.sel < (int)s.view.size()) marked.push_back(s.view[s.sel]);
+  s.marked.clear();
+  if (!marked.empty()) A().StartPasteQueue(marked);
+}
+
+void PopupEditItem(i64 id) {
+  App& a = A();
+  Item* it = a.history.Find(id);
+  if (!it || !CanEdit(*it)) return;
+  wstring text = it->text;
+  a.HidePopup(false);
+  if (!EditTextDialog(L"Edit item", text)) return;
+  it = a.history.Find(id);
+  if (it && text != it->text && a.history.EditText(id, text)) a.SchedulePersist();
+  PopupRefresh();
+}
+
+void PopupEditSelection() {
+  PopupState& s = *S();
+  if (s.sel >= 0 && s.sel < (int)s.view.size()) PopupEditItem(s.view[s.sel]->id);
+}
+
+void PopupNewSnippet() {
+  App& a = A();
+  a.HidePopup(false);
+  wstring text;
+  if (EditTextDialog(L"New snippet", text)) a.AddSnippet(text);
 }
 
 void PopupActivateIndex(int index) {

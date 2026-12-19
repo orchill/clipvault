@@ -23,7 +23,7 @@ constexpr int TIMER_FORGET = 5;
 constexpr int TIMER_PREVIEW = 4;
 constexpr int HOTKEY_ID = 1;
 
-enum class KeyCmd { Up, Down, PgUp, PgDn, Enter, EnterPlain, Esc, Delete, Pin, Copy };
+enum class KeyCmd { Up, Down, PgUp, PgDn, Enter, EnterPlain, EnterQueue, Esc, Delete, Pin, Copy, Mark, Edit, NewSnippet };
 
 struct App {
   History history;
@@ -72,6 +72,15 @@ struct App {
   void ForgetExpired();
   void CopyAgain(const Item& it);
   bool WriteToClipboard(const Item& it, bool plainText = false);
+  bool PasteNow(const Item& it, bool plainText, bool force);
+  void PasteJoined(const std::vector<Item*>& items);
+  void StartPasteQueue(const std::vector<Item*>& items);
+  bool PasteNextQueued();
+  void CancelPasteQueue();
+  void AddSnippet(const wstring& text);
+  std::vector<i64> pasteQueue;
+  u64 queueStamp = 0;
+  i64 NewItemId();
   bool CursorOverTrayIcon() const;
 
   void SchedulePersist();

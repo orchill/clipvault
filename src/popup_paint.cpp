@@ -73,11 +73,12 @@ void DrawRow(HDC dc, Gdiplus::Graphics& g, PopupState& s, int idx, const RECT& r
   bool hovered = idx == s.hover;
   RECT card = {rcRow.left + u.S(8), rcRow.top + u.S(2), rcRow.right - u.S(8),
                rcRow.bottom - u.S(2)};
-  if (selected || hovered) {
+  bool marked = IsMarked(s, it->id);
+  if (selected || hovered || marked) {
 
     auto path = RoundPath(card.left, card.top, card.right - card.left,
                           card.bottom - card.top, u.rad);
-    Gdiplus::SolidBrush b(Gcol(selected ? t.sel : t.hover));
+    Gdiplus::SolidBrush b(Gcol(selected || marked ? t.sel : t.hover));
     g.FillPath(&b, path.get());
     if (selected) {
       int in = t.ringW / 2;
@@ -86,6 +87,12 @@ void DrawRow(HDC dc, Gdiplus::Graphics& g, PopupState& s, int idx, const RECT& r
       Gdiplus::Pen p(Gcol(t.stroke), (Gdiplus::REAL)t.ringW);
       g.DrawPath(&p, ring.get());
     }
+  }
+
+  if (marked) {
+    auto bar = RoundPath(card.left + u.S(2), card.top + u.S(8), u.S(3), card.bottom - card.top - u.S(16), 2);
+    Gdiplus::SolidBrush ab(Gcol(t.accent));
+    g.FillPath(&ab, bar.get());
   }
 
   int box = u.S(36);
@@ -225,8 +232,8 @@ void Paint(HWND hwnd) {
   }
 
   {
-    static const wchar_t* const labels[4] = {L"All", L"Text", L"Images", L"Pinned"};
-    for (int k = 0; k < 4; k++) {
+    static const wchar_t* const labels[5] = {L"All", L"Text", L"Images", L"Pinned", L"Snippets"};
+    for (int k = 0; k < 5; k++) {
       const RECT& cr = s.rcChip[k];
       bool active = k == s.chip;
       auto chipPath = RoundPath(cr.left, cr.top, cr.right - cr.left, cr.bottom - cr.top, u.rad);

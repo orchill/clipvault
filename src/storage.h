@@ -11,6 +11,7 @@ class Storage {
   bool Save(History& hist);
 
   static bool HasQuarantine();
+  static void DropBackup();
 
   static std::string Serialize(History& hist, bool skipExpiring = false);
 

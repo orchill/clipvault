@@ -25,9 +25,12 @@ struct Settings {
   bool clearOnExit = false;
   bool autoUpdateCheck = false;
   u64 lastUpdateCheck = 0;
+  bool sortByApp = false;
   bool pasteOnClick = false;
   bool forgetSecrets = false;
-  std::vector<wstring> excludedApps;
+  std::vector<wstring> excludedApps = {L"keepass.exe",  L"keepassxc.exe", L"bitwarden.exe",
+                                       L"1password.exe", L"dashlane.exe",  L"nordpass.exe",
+                                       L"enpass.exe"};
 
   int themeMode = (int)ThemeMode::Rose;
   bool compactRows = true;

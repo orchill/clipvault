@@ -33,7 +33,7 @@ bool Settings::Load() {
       L"startInBackground", L"maxItems", L"persist", L"dupMode", L"autoCleanDays",
       L"maxImageMB", L"pauseMonitoring", L"clearOnExit", L"themeMode", L"compactRows",
       L"hoverPreview", L"useWinV", L"winHistoryPrev", L"uiScale", L"popupWidth", L"popupHeight", L"firstRun", L"excludedApps",
-      L"pasteOnClick", L"forgetSecrets", L"lastSeenVersion", L"autoUpdateCheck", L"lastUpdateCheck"};
+      L"pasteOnClick", L"sortByApp", L"forgetSecrets", L"lastSeenVersion", L"autoUpdateCheck", L"lastUpdateCheck"};
   extraFields = Json::Obj();
   for (auto& kv : j.o) {
     bool known = false;
@@ -88,6 +88,7 @@ bool Settings::Load() {
   flag(L"firstRun", firstRun, false);
 
   flag(L"pasteOnClick", pasteOnClick, false);
+  flag(L"sortByApp", sortByApp, false);
   flag(L"forgetSecrets", forgetSecrets, false);
   lastSeenVersion = j.asStr(L"lastSeenVersion", L"");
   flag(L"autoUpdateCheck", autoUpdateCheck, false);
@@ -129,6 +130,7 @@ bool Settings::Save() const {
   if (popupH > 0) j.set(L"popupHeight", Json::I(popupH));
   j.set(L"firstRun", Json::B(firstRun));
   if (pasteOnClick) j.set(L"pasteOnClick", Json::B(true));
+  if (sortByApp) j.set(L"sortByApp", Json::B(true));
   if (forgetSecrets) j.set(L"forgetSecrets", Json::B(true));
   if (autoUpdateCheck) j.set(L"autoUpdateCheck", Json::B(true));
   if (lastUpdateCheck) j.set(L"lastUpdateCheck", Json::I((i64)lastUpdateCheck));

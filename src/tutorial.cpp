@@ -49,11 +49,11 @@ const wchar_t* Label(int page) {
 
 std::wstring Body(int page) {
   if (g.news)
-    return L"Long text opens in a preview: hover, or press Tab.\n"
-           L"Search also finds app names and forgives typos.\n"
-           L"Card numbers and keys show as dots in the list.\n"
-           L"Export and import your history in Settings.\n"
-           L"Optional: check for updates once a day.";
+    return L"Ctrl+click picks items; Enter pastes them together.\n"
+           L"Ctrl+Enter pastes them one at a time.\n"
+           L"Snippets keep text you reuse: Ctrl+N or right-click.\n"
+           L"F2 edits an item before you paste it.\n"
+           L"Settings can group items by app.";
   switch (page) {
     case 0:
       return L"Your history stays on this PC. Nothing is uploaded.";

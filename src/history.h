@@ -29,6 +29,7 @@ struct Item {
   u64 ts = 0;
   u64 size = 0;
   bool pinned = false;
+  bool snippet = false;
   u64 forgetAt = 0;
   wstring srcApp;
 
@@ -48,7 +49,10 @@ class History {
   bool Remove(i64 id);
   bool SetPinned(i64 id, bool pin);
   void ClearUnpinned();
-  void ClearAll();
+  void ClearAll(bool includeSnippets = false);
+  bool SetSnippet(i64 id, bool on);
+  bool EditText(i64 id, const wstring& text);
+  static u64 HashText(const wstring& text);
   void AutoClean(int days);
   void EnforceImageBudget(u64 maxBytes);
 

@@ -64,6 +64,7 @@ void Build() {
          SetB(&Settings::startWithWindows));
   toggle(L"Paste when I press Enter", GetB(&Settings::autoPaste), SetB(&Settings::autoPaste));
   toggle(L"Paste with a single click", GetB(&Settings::pasteOnClick), SetB(&Settings::pasteOnClick));
+  toggle(L"Group items by app", GetB(&Settings::sortByApp), SetB(&Settings::sortByApp));
   toggle(L"Remember history after restart", GetB(&Settings::persist), SetB(&Settings::persist));
   toggle(L"Check for updates once a day", GetB(&Settings::autoUpdateCheck), SetB(&Settings::autoUpdateCheck));
   y += S(kGap);

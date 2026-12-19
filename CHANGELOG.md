@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.8.0
+- Pick several items with `Ctrl`+click (or `Ctrl+Space`) and press `Enter` to paste them together, one per line.
+- `Ctrl+Enter` pastes the picked items one at a time: press your shortcut again for each next item. Stop it from the tray menu.
+- **Snippets**: keep text you reuse. Right-click an item and choose Save as snippet, or press `Ctrl+N` to write one. Snippets stay when you clear history.
+- Edit an item before pasting it: right-click and choose Edit, or press `F2`.
+- New option, **Group items by app**, in Settings.
+- Password managers (KeePass, KeePassXC, Bitwarden, 1Password, Dashlane, NordPass, Enpass) are ignored by default on new installs.
+- ClipVault keeps a backup copy of your history while it runs and uses it if the main file is damaged. It is removed when you quit, clear history, or turn on the forget setting.
+
 ## 1.7.5
 - Nothing changes in how ClipVault works. The code was tidied: the large files were split into smaller ones and the comments were removed.
 

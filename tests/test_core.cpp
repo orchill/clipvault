@@ -1011,6 +1011,65 @@ static void testWinVDecision() {
   CHECK(!WinVHookActive());
 }
 
+static void testSnippetsAndBackup() {
+  printf("== snippets, editing, grouping, backup ==\n");
+  CHECK(History::HashText(L"a\r\nb") == History::HashText(L"a\nb"));
+  Settings::I().maxItems = 25;
+  Settings::I().forgetSecrets = false;
+  Settings::I().persist = true;
+  Item t = makeTextItem("snip-1", L"hello", false);
+  t.srcApp = L"zeta.exe";
+  Item u = makeTextItem("snip-2", L"world", false);
+  u.srcApp = L"alpha.exe";
+  History h;
+  h.Add(std::move(t));
+  h.Add(std::move(u));
+  Item* a = h.FindHash(Fnv64("snip-1", 6));
+  i64 id = a->id;
+  CHECK(h.SetSnippet(id, true));
+  CHECK(h.Find(id)->snippet && h.Find(id)->pinned);
+  CHECK(!h.SetPinned(id, false));
+  CHECK(h.Find(id)->pinned);
+
+  std::vector<Item*> view;
+  h.BuildView(L"", 4, view);
+  CHECK(view.size() == 1 && view[0]->id == id);
+
+  Settings::I().sortByApp = true;
+  h.BuildView(L"", 0, view);
+  CHECK(view.size() == 2 && view[0]->snippet);
+  Settings::I().sortByApp = false;
+
+  CHECK(h.EditText(id, L"edited text"));
+  Item* e = h.Find(id);
+  CHECK(e->text == L"edited text" && e->textLower == L"edited text" && e->hash == History::HashText(L"edited text"));
+  CHECK(!h.EditText(id, L""));
+
+  Storage st;
+  for (auto& f : std::filesystem::directory_iterator(DataDir()))
+    if (f.path().filename().wstring().rfind(L"items.json", 0) == 0) std::filesystem::remove(f.path());
+  CHECK(st.Save(h));
+  CHECK(st.Save(h));
+  CHECK(FileExistsW(DataDir() + L"\\items.json.bak"));
+  const char* bad = "{\"version\":1,\"items\":[";
+  WriteAllBytesAtomic(DataDir() + L"\\items.json", bad, strlen(bad));
+  History h2;
+  CHECK(st.Load(h2));
+  CHECK(h2.TotalCount() == 2);
+  Item* s2 = h2.Find(id);
+  CHECK(s2 && s2->snippet && s2->pinned && s2->text == L"edited text");
+
+  h.ClearAll();
+  CHECK(h.TotalCount() == 1 && h.Items()[0].snippet);
+  h.ClearAll(true);
+  CHECK(h.TotalCount() == 0);
+
+  Storage::DropBackup();
+  CHECK(!FileExistsW(DataDir() + L"\\items.json.bak"));
+  Settings fresh;
+  CHECK(fresh.IsExcluded(L"keepassxc.exe"));
+}
+
 int main() {
 
   std::filesystem::path tmp = std::filesystem::temp_directory_path() / "clipvault_test_data";
@@ -1043,6 +1102,7 @@ int main() {
   testUpdateHelpers();
   testSearch();
   testBackup();
+  testSnippetsAndBackup();
 
   if (g_failed)
     printf("\nFAILED: %d check(s)\n", g_failed);

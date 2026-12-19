@@ -5,6 +5,7 @@
 namespace cv {
 
 static wstring ItemsPath() { return DataDir() + L"\\items.json"; }
+static wstring BackupPath() { return ItemsPath() + L".bak"; }
 
 static void ForEachHistoryFile(bool remove, bool* found) {
   WIN32_FIND_DATAW fd;
@@ -14,10 +15,47 @@ static void ForEachHistoryFile(bool remove, bool* found) {
     if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
     wstring name = fd.cFileName;
     if (name != L"items.json" && name.rfind(L"items.json.", 0) != 0) continue;
-    if (found && name != L"items.json" && name != L"items.json.tmp") *found = true;
+    if (found && name != L"items.json" && name != L"items.json.tmp" && name != L"items.json.bak") *found = true;
     if (remove) DeleteFileQuiet(DataDir() + L"\\" + name);
   } while (FindNextFileW(h, &fd));
   FindClose(h);
+}
+
+void Storage::DropBackup() { DeleteFileQuiet(BackupPath()); }
+
+static void AdoptChecked(History& hist, std::vector<Item>&& loaded) {
+  for (auto& it : loaded) {
+    if (!it.blobFile.empty() && !FileExistsW(BlobDir() + L"\\" + Utf8ToUtf16(it.blobFile))) it.blobFile.clear();
+    if (!it.imgFile.empty() && !FileExistsW(BlobDir() + L"\\" + Utf8ToUtf16(it.imgFile))) {
+      it.imgFile.clear();
+      it.imgW = it.imgH = 0;
+    }
+  }
+  hist.AdoptLoaded(std::move(loaded));
+}
+
+static bool LoadBackup(History& hist) {
+  std::vector<u8> raw;
+  std::vector<Item> loaded;
+  if (!ReadAllBytes(BackupPath(), raw) || raw.empty()) return false;
+  if (Storage::ParseItems(raw.data(), raw.size(), loaded) != Storage::Parse::Ok) return false;
+  AdoptChecked(hist, std::move(loaded));
+  return true;
+}
+
+static void RefreshBackup() {
+  WIN32_FILE_ATTRIBUTE_DATA now{}, old{};
+  if (!GetFileAttributesExW(ItemsPath().c_str(), GetFileExInfoStandard, &now)) return;
+  if (now.nFileSizeLow < 16) return;
+  if (GetFileAttributesExW(BackupPath().c_str(), GetFileExInfoStandard, &old)) {
+    ULARGE_INTEGER a, b;
+    a.LowPart = now.ftLastWriteTime.dwLowDateTime;
+    a.HighPart = now.ftLastWriteTime.dwHighDateTime;
+    b.LowPart = old.ftLastWriteTime.dwLowDateTime;
+    b.HighPart = old.ftLastWriteTime.dwHighDateTime;
+    if (a.QuadPart < b.QuadPart + 10ULL * 60 * 10000000ULL) return;
+  }
+  CopyFileW(ItemsPath().c_str(), BackupPath().c_str(), FALSE);
 }
 
 bool Storage::HasQuarantine() {
@@ -40,6 +78,7 @@ static Json SerializeItem(const Item& it) {
   j.set(L"ts", Json::I((i64)it.ts));
   j.set(L"size", Json::I((i64)it.size));
   j.set(L"pinned", Json::B(it.pinned));
+  if (it.snippet) j.set(L"snippet", Json::B(true));
   if (it.forgetAt) j.set(L"forgetAt", Json::I((i64)it.forgetAt));
   j.set(L"src", Json::S(it.srcApp));
   return j;
@@ -59,6 +98,8 @@ static bool ParseItem(const Json& j, Item& it) {
   it.ts = (u64)j.asInt(L"ts", 0);
   it.size = (u64)j.asInt(L"size", 0);
   it.pinned = j.asBool(L"pinned", false);
+  it.snippet = j.asBool(L"snippet", false);
+  if (it.snippet) it.pinned = true;
   it.forgetAt = (u64)j.asInt(L"forgetAt", 0);
   it.srcApp = j.asStr(L"src", L"");
   it.textLower = ToLowerW(it.text);
@@ -105,8 +146,11 @@ bool Storage::Load(History& hist) {
 
   std::vector<u8> raw;
 
-  if (!ReadAllBytes(ItemsPath(), raw)) return !FileExistsW(ItemsPath());
-  if (raw.empty()) return false;
+  if (!ReadAllBytes(ItemsPath(), raw)) {
+    if (FileExistsW(ItemsPath())) return false;
+    return !FileExistsW(BackupPath()) || LoadBackup(hist);
+  }
+  if (raw.empty()) return LoadBackup(hist);
 
   std::vector<Item> loaded;
   switch (ParseItems(raw.data(), raw.size(), loaded)) {
@@ -116,7 +160,7 @@ bool Storage::Load(History& hist) {
 
       wstring dead = ItemsPath() + L".corrupt." + std::to_wstring(GetTickCount64());
       MoveFileExW(ItemsPath().c_str(), dead.c_str(), MOVEFILE_REPLACE_EXISTING);
-      return false;
+      return LoadBackup(hist);
     }
     case Parse::UnknownSchema: {
 
@@ -128,14 +172,7 @@ bool Storage::Load(History& hist) {
       return false;
   }
 
-  for (auto& it : loaded) {
-    if (!it.blobFile.empty() && !FileExistsW(BlobDir() + L"\\" + Utf8ToUtf16(it.blobFile))) it.blobFile.clear();
-    if (!it.imgFile.empty() && !FileExistsW(BlobDir() + L"\\" + Utf8ToUtf16(it.imgFile))) {
-      it.imgFile.clear();
-      it.imgW = it.imgH = 0;
-    }
-  }
-  hist.AdoptLoaded(std::move(loaded));
+  AdoptChecked(hist, std::move(loaded));
   return true;
 }
 
@@ -147,6 +184,8 @@ bool Storage::Save(History& hist) {
     return !FileExistsW(ItemsPath());
   }
 
+  if (s.forgetSecrets) DropBackup();
+  else RefreshBackup();
   string out = Serialize(hist);
   return WriteAllBytesAtomic(ItemsPath(), out.data(), out.size());
 }
