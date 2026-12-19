@@ -190,10 +190,11 @@ bool Storage::Save(History& hist) {
   }
 
   if (s.forgetSecrets) DropBackup();
-  else if (g_skipBackupOnce) g_skipBackupOnce = false;
-  else RefreshBackup();
+  else if (!g_skipBackupOnce) RefreshBackup();
   string out = Serialize(hist);
-  return WriteAllBytesAtomic(ItemsPath(), out.data(), out.size());
+  bool ok = WriteAllBytesAtomic(ItemsPath(), out.data(), out.size());
+  if (ok && !s.forgetSecrets) g_skipBackupOnce = false;
+  return ok;
 }
 
 }

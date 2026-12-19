@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.8.2
+- If saving your history fails once, ClipVault no longer refreshes the backup copy from the old file when it tries again.
+
 ## 1.8.1
 - The history backup copy is now removed as soon as you delete or edit an item, so removed text does not linger in it.
 

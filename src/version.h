@@ -1,2 +1,2 @@
 #pragma once
-#define CV_VERSION L"1.8.1"
+#define CV_VERSION L"1.8.2"
